@@ -103,7 +103,7 @@ Prerequisites: **Python 3.10+** on Windows.
 
 ```powershell
 # 1. Clone the repository
-git clone https://github.com/your-username/statik-ctl.git
+git clone https://github.com/syedhaziqzia/statik-ctl.git
 cd statik-ctl
 
 # 2. (Optional) Create and activate a virtual environment
