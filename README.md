@@ -27,15 +27,59 @@ Drop a screenshot or GIF at assets/statik-preview.gif and uncomment below:
 <p align="center"><img src="assets/statik-preview.gif" alt="Statik Preview" width="880" /></p>
 -->
 
+## Getting Started (Windows)
+
+**Prerequisites:** [Python 3.10+](https://www.python.org/downloads/) and [Git](https://git-scm.com/).
+
+### 1. Clone the repository
+
+```powershell
+git clone https://github.com/syedhaziqzia/statik-ctl.git
+cd statik-ctl
+```
+
+### 2. Create a virtual environment *(recommended)*
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+> If PowerShell blocks script activation, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+
+### 3. Install dependencies
+
+```powershell
+pip install -r requirements.txt
+```
+
+### 4. Start Statik
+
+```powershell
+uvicorn backend.main:app --reload --port 8000
+```
+
+Open **http://127.0.0.1:8000** in your browser *(or change `--port 8000` if port 8000 is already in use)*.
+
+---
+
+## First 60 Seconds
+
+1. **Try the built-in Demo Workspace** — Seeded automatically on first run. Click **Boot Workspace** to start the mock API, static frontend, and echo worker, then watch the animated Bezier wires, live CPU/RAM sparklines, and SSE log drawer.
+2. **Import your own project** — Click **Scan Folder**, paste any local Windows path (quoted paths from *"Copy as path"* work too), click **Scan**, and hit **Import Workspace**.
+3. **Arrange your switchboard** — Drag service cards anywhere on the canvas (positions save automatically to SQLite) or drag the empty background to pan.
+4. **Control & inspect services** — Use **Start / Stop / Restart** per card, click any running `:port` badge to open it, or filter live logs per service in the bottom drawer.
+
+---
+
 ## Key Features
 
-- **Visual Monochrome Canvas** — Drag-and-drop service cards (`#0a0a0a` canvas) with persisted SQLite layouts and fit-to-view.
-- **Animated Bezier Wires** — Live dependency curves that pulse green when running, amber when starting, and red on crash or port conflict.
-- **Process & Telemetry Control** — Start, stop, restart, or boot/shutdown workspaces in dependency order with PID badges, port links, and live CPU/RAM sparklines.
-- **Windows Process-Tree Cleanup** — Recursively stops child processes via `psutil` with `taskkill /T /F` fallback.
-- **Local Folder Scanner** — Detects Python/FastAPI, Node/Vite, static HTML, `.git`, `.env` keys (never secret values), and scripts.
-- **SSE Log Drawer** — Real-time `stdout`/`stderr` streaming with per-node filter tabs, auto-scroll, and clear.
-- **Built-In Demo Workspace** — Seeded on first run so Statik works immediately after cloning.
+- **Visual Monochrome Canvas** — Drag-and-drop service cards (`#0a0a0a` canvas) with persisted layouts and one-click fit-to-view.
+- **Animated Bezier Wires** — Dependency curves that pulse green when running, amber while starting, and red on crash or port conflict.
+- **Live Telemetry & Port Checks** — Real-time PID badges, CPU/RAM SVG sparklines via `psutil`, and pre-launch port collision detection.
+- **Clean Windows Process-Tree Stop** — Recursively terminates child processes with `psutil` and falls back to `taskkill /T /F` so no zombie servers remain.
+- **Local Folder Scanner** — Auto-detects Python/FastAPI, Node/Vite, static HTML, `.git` branch/remote, `.env` variable names (never secret values), and scripts (`.ps1`, `.bat`, `.cmd`, `.sh`, `.py`).
+- **Real-Time SSE Log Drawer** — Streams `stdout` and `stderr` per node with filter tabs, auto-scroll, resize handle, and clear button.
 
 ---
 
@@ -57,28 +101,9 @@ flowchart TD
 
 ---
 
-## Windows Quickstart
+## API Reference
 
-Requires **Python 3.10+** on Windows.
-
-```powershell
-git clone https://github.com/syedhaziqzia/statik-ctl.git
-cd statik-ctl
-pip install -r requirements.txt
-uvicorn backend.main:app --reload --port 8000
-```
-
-Open **http://127.0.0.1:8000** and click **Boot Workspace** on the seeded **Demo Workspace**.
-
-Run tests:
-
-```powershell
-python -m pytest -v
-```
-
----
-
-## API Overview
+Interactive Swagger docs are available at **http://127.0.0.1:8000/docs**.
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
@@ -93,7 +118,16 @@ python -m pytest -v
 | `GET` | `/api/nodes/{id}/status` | Live state, PID, port conflict, CPU %, RAM MB |
 | `GET` | `/api/nodes/{id}/logs` | SSE live log stream (`?tail=100&follow=true`) |
 
-Full interactive OpenAPI docs are available at **http://127.0.0.1:8000/docs**.
+---
+
+## Configuration & Tests
+
+- **Custom database path** *(optional)*: set `STATIK_DB_PATH` before running Uvicorn (defaults to `statik.db` in the repo root).
+- **Run test suite**:
+
+```powershell
+python -m pytest -v
+```
 
 ---
 
