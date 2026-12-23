@@ -1,158 +1,287 @@
 <div align="center">
-  <img src="assets/logo.png" alt="Statik Logo" width="116" />
 
-  <h1>Statik — Visual Workspace &amp; Process Switchboard</h1>
+<img src="assets/logo.png" alt="Statik Logo" width="120" />
 
-  <p>
-    <strong>A Windows-first visual workspace and local process switchboard with animated dependency wires, live CPU/RAM sparklines, and real-time SSE log streaming.</strong>
-  </p>
+# Statik
 
-  <p>
-    <em>Built as an open-source, zero-Docker, zero-build local control plane for multi-service dev stacks.</em>
-  </p>
+### Visual Workspace &amp; Local Process Switchboard
 
-  <p>
-    <img src="https://img.shields.io/badge/Tests-8%20passing-22c55e?style=flat-square" alt="Tests: 8 passing" />
-    <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI 0.115+" />
-    <img src="https://img.shields.io/badge/Python-3.10+-3776ab?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+" />
-    <img src="https://img.shields.io/badge/Frontend-Vanilla%20JS%20%E2%80%A2%20Zero%20Build-0f172a?style=flat-square&logo=javascript&logoColor=f7df1e" alt="Frontend: Vanilla JS" />
-    <img src="https://img.shields.io/badge/License-MIT-3b82f6?style=flat-square" alt="License: MIT" />
-    <img src="https://img.shields.io/badge/Storage-SQLite%20%E2%80%A2%20Local--First-10b981?style=flat-square" alt="Storage: SQLite Local-First" />
-  </p>
+**Map, boot, and monitor your entire local dev stack from one dark, minimal canvas.**<br/>
+Draggable service nodes · animated dependency wires · live CPU/RAM sparklines · real-time SSE logs.
+
+<br/>
+
+<img src="https://img.shields.io/badge/tests-8%20passing-22c55e?style=flat&logo=pytest&logoColor=white" alt="Tests" />
+<img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat&logo=fastapi&logoColor=white" alt="FastAPI" />
+<img src="https://img.shields.io/badge/Python-3.10+-3776AB?style=flat&logo=python&logoColor=white" alt="Python" />
+<img src="https://img.shields.io/badge/SQLite-local--first-003B57?style=flat&logo=sqlite&logoColor=white" alt="SQLite" />
+<img src="https://img.shields.io/badge/JavaScript-vanilla%20%C2%B7%20zero%20build-F7DF1E?style=flat&logo=javascript&logoColor=black" alt="Vanilla JS" />
+<img src="https://img.shields.io/badge/Windows-first-0078D4?style=flat&logo=windows&logoColor=white" alt="Windows" />
+<img src="https://img.shields.io/badge/license-MIT-8b5cf6?style=flat" alt="License" />
+
+<br/>
+
+[Features](#-features) · [Quickstart](#-quickstart) · [Architecture](#-architecture) · [API](#-api-reference) · [Testing](#-testing) · [License](#-license)
+
 </div>
 
 ---
 
+<!--
 ## Preview
+Add a screenshot or GIF at assets/statik-preview.gif, then uncomment:
+<p align="center"><img src="assets/statik-preview.gif" alt="Statik preview" width="900" /></p>
+-->
 
-<!-- Replace with your captured screenshot or animated GIF -->
-![Statik Switchboard Preview](assets/statik-preview.gif)
+## ✨ Features
 
-> *Placeholder: drop a screenshot or recording at `assets/statik-preview.gif` showing the dark monochrome canvas, live Bezier wires, and SSE log drawer.*
+<table>
+<tr>
+<td width="50%" valign="top">
 
----
+### 🧩 Visual Canvas
+Drag-and-drop service cards on a `#0a0a0a` dot-grid canvas. Positions persist to SQLite. Pan the background and fit everything to view in one click.
 
-## Features
+</td>
+<td width="50%" valign="top">
 
-- **Visual Monochrome Canvas (`#0a0a0a`)** — Drag-and-drop service cards with persisted coordinates, background panning, and one-click fit-to-view.
-- **Animated SVG Bezier Wires** — Connects dependent services dynamically and shifts state in real time (emerald pulse when running, amber when starting, red on crash or port conflict).
-- **Live Process Control & Telemetry** — Start, stop, restart, or boot/shutdown an entire workspace in dependency order, with real-time PID badges, port links, and SVG CPU/RAM sparklines polled from `psutil`.
-- **Clean Windows Process-Tree Termination** — Recursively stops child processes via `psutil` with an automatic `taskkill /T /F` fallback so no orphaned background servers linger.
-- **Local Folder Scanner** — Point Statik at any Windows folder (including quoted paths from *"Copy as path"*) to auto-detect Python/FastAPI, Node/Vite, static HTML, `.git` branch/remote, `.env` keys (never secret values), and scripts (`.ps1`, `.bat`, `.cmd`, `.sh`, `.py`).
-- **Bottom-Docked SSE Log Drawer** — Streams live `stdout`, `stderr`, and system lifecycle events over Server-Sent Events with per-node filter tabs, resize handle, auto-scroll toggle, and clear button.
-- **Instant Demo Workspace** — Automatically seeded on first run with safe local Python API, static frontend, and heartbeat echo workers so Statik works immediately after cloning.
+### 🔌 Live Dependency Wires
+Animated SVG Bezier wires between services: **green pulse** when running, **amber** while starting, **red** on a crash or port conflict.
 
----
+</td>
+</tr>
+<tr>
+<td valign="top">
 
-## Architecture
+### ⚡ One-Click Boot &amp; Shutdown
+Start or stop a whole workspace in dependency order. Each card has Start / Stop / Restart, a PID badge, a port link, and CPU/RAM sparklines.
 
-```text
-+-------------------------------------------------------------------+
-|                     Statik Web UI (frontend/)                     |
-|   index.html · styles.css · app.js (Vanilla HTML/CSS/JS, 0 build) |
-|   Draggable Nodes · SVG Bezier Wires · Sparklines · SSE Log UI    |
-+---------------------------------+---------------------------------+
-                                  | HTTP REST + EventSource (SSE)
-                                  v
-+-------------------------------------------------------------------+
-|                   Statik API Server (backend/)                    |
-|   main.py (FastAPI + Localhost CORS + Static Frontend Mount)      |
-|   +-- db.py              stdlib sqlite3 (workspaces/nodes/edges)  |
-|   +-- detector.py        local stack, .git, .env & script scanner |
-|   +-- process_manager.py subprocess + psutil + SSE ring buffers   |
-|   +-- schemas.py         Pydantic v2 models & JSON error envelopes|
-+---------------------------------+---------------------------------+
-                                  |
-                                  v
-+-------------------------------------------------------------------+
-|               Local Windows Processes & statik.db                 |
-+-------------------------------------------------------------------+
-```
+</td>
+<td valign="top">
 
-### Repository Layout
+### 🪟 Clean Windows Process Control
+Stops the full process tree with `psutil`, falling back to `taskkill /T /F`. No orphaned dev servers holding your ports.
 
-```text
-statik-ctl/
-├── assets/
-│   └── logo.png             # Statik logo (and future preview screenshots/GIFs)
-├── backend/
-│   ├── __init__.py
-│   ├── main.py              # FastAPI app, localhost CORS, mounts frontend/
-│   ├── db.py                # SQLite schema + seeded Demo Workspace
-│   ├── detector.py          # Windows-friendly project & stack scanner
-│   ├── process_manager.py   # Subprocess/psutil orchestration & SSE buffers
-│   └── schemas.py           # Pydantic v2 request/response schemas
-├── frontend/
-│   ├── index.html           # Statik switchboard shell & Scan modal
-│   ├── styles.css           # Minimalist dark monochrome styling
-│   ├── app.js               # Canvas drag/pan, Bezier wires, sparklines, SSE
-│   └── logo.png             # App navbar logo & browser favicon
-├── tests/
-│   └── test_statik_ctl.py   # Pytest suite (DB, detector, processes, SSE)
-├── requirements.txt
-├── .gitignore
-├── LICENSE
-└── README.md
-```
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🔍 Folder Scanner
+Point Statik at a project folder to detect **Python/FastAPI**, **Node/Vite**, **static HTML**, `.git` info, `.env` keys (never values), and scripts. Pasted Windows paths in quotes work too.
+
+</td>
+<td valign="top">
+
+### 📜 Live Log Drawer
+`stdout` / `stderr` streamed over Server-Sent Events, with a tab per service, a resizable drawer, auto-scroll, and a clear button.
+
+</td>
+</tr>
+</table>
+
+> [!TIP]
+> A safe **Demo Workspace** (mock API, static frontend, echo worker) is created on first run, so you can click **Boot Workspace** right after cloning.
 
 ---
 
-## Windows Quickstart
+## 🚀 Quickstart
 
-Prerequisites: **Python 3.10+** on Windows.
+**Requires:** Python 3.10+ on Windows. No Docker, no external database, no paid APIs.
 
 ```powershell
-# 1. Clone the repository
+# 1. Clone
 git clone https://github.com/syedhaziqzia/statik-ctl.git
 cd statik-ctl
 
-# 2. (Optional) Create and activate a virtual environment
+# 2. (Optional) virtual environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 # 3. Install dependencies
 pip install -r requirements.txt
 
-# 4. Launch Statik
+# 4. Run
 uvicorn backend.main:app --reload --port 8000
 ```
 
-Open **http://127.0.0.1:8000** in your browser. The built-in **Demo Workspace** is seeded automatically — click **Boot Workspace** to see live Bezier wires, CPU/RAM sparklines, and streaming SSE logs immediately.
+Open **http://127.0.0.1:8000** for the app, or **http://127.0.0.1:8000/docs** for the interactive API docs.
 
-### Running Tests
+---
+
+## 🏗 Architecture
+
+```mermaid
+flowchart LR
+    subgraph UI["🖥️ Frontend · vanilla HTML/CSS/JS"]
+        Canvas["Canvas<br/>nodes + Bezier wires"]
+        Drawer["Log drawer<br/>EventSource"]
+        Scan["Scan modal"]
+    end
+
+    subgraph API["⚙️ Backend · FastAPI"]
+        Main["main.py<br/>routes + JSON errors"]
+        DB["db.py<br/>sqlite3"]
+        Det["detector.py<br/>stack scanner"]
+        PM["process_manager.py<br/>subprocess + psutil"]
+    end
+
+    subgraph Host["🪟 Windows host"]
+        SQL[("statik.db")]
+        Procs["Local processes"]
+        FS["Project folders"]
+    end
+
+    Canvas -- "REST" --> Main
+    Scan -- "POST /scan" --> Main
+    Drawer -. "SSE" .-> Main
+    Main --> DB --> SQL
+    Main --> Det --> FS
+    Main --> PM --> Procs
+```
+
+### How a boot works
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User
+    participant UI as Statik UI
+    participant API as FastAPI
+    participant PM as ProcessManager
+    participant OS as Windows
+
+    U->>UI: Click "Boot Workspace"
+    UI->>API: POST /api/workspaces/{id}/boot
+    API->>API: Sort nodes by dependency
+    loop each auto-start node
+        API->>PM: start_node()
+        PM->>PM: Check cwd, binary, port
+        PM->>OS: Popen (new process group)
+        OS-->>PM: PID + stdout/stderr pipes
+    end
+    API-->>UI: Per-node results
+    loop every 2s
+        UI->>API: GET /api/nodes/{id}/status
+        API-->>UI: state, PID, CPU %, RAM MB
+    end
+    PM-->>UI: Log lines over SSE
+```
+
+### Node lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> stopped
+    stopped --> running: start
+    stopped --> conflict: port already taken
+    conflict --> running: port freed + start
+    running --> stopped: stop (tree kill)
+    running --> crashed: non-zero exit
+    crashed --> running: restart
+```
+
+### Project structure
+
+```text
+statik-ctl/
+├── assets/                  # Logo and screenshots
+├── backend/
+│   ├── main.py              # FastAPI app, CORS, routes, serves frontend/
+│   ├── db.py                # SQLite schema + Demo Workspace seed
+│   ├── detector.py          # Folder / stack scanner
+│   ├── process_manager.py   # Process spawn, tree kill, ports, log buffers
+│   └── schemas.py           # Pydantic models
+├── frontend/
+│   ├── index.html           # App shell + scan modal
+│   ├── styles.css           # Dark monochrome theme
+│   ├── app.js               # Canvas, wires, sparklines, SSE
+│   └── logo.png             # Navbar logo + favicon
+├── tests/
+│   └── test_statik_ctl.py   # Pytest suite
+├── requirements.txt
+├── LICENSE
+└── README.md
+```
+
+---
+
+## 📡 API Reference
+
+Errors always come back as JSON: `{"error": "...", "code": "...", "detail": ...}`
+
+<details open>
+<summary><b>Workspaces</b></summary>
+
+| Method | Endpoint | Description |
+| :----- | :------- | :---------- |
+| `GET` | `/api/workspaces` | List workspaces with their nodes and edges |
+| `GET` | `/api/workspaces/{id}` | Get one workspace |
+| `POST` | `/api/workspaces` | Create a workspace (optionally with nodes and edges) |
+| `DELETE` | `/api/workspaces/{id}` | Stop its processes and delete it |
+| `POST` | `/api/workspaces/scan` | Scan a folder; `create_workspace: true` saves it |
+| `PUT` | `/api/workspaces/{id}/layout` | Save node positions (and optionally edges) |
+| `POST` | `/api/workspaces/{id}/boot` | Start auto-start nodes in dependency order |
+| `POST` | `/api/workspaces/{id}/shutdown` | Stop all nodes in reverse order |
+| `POST` | `/api/workspaces/{id}/nodes` | Add a node |
+
+</details>
+
+<details open>
+<summary><b>Nodes</b></summary>
+
+| Method | Endpoint | Description |
+| :----- | :------- | :---------- |
+| `POST` | `/api/nodes/{id}/start` | Start a node (checks cwd, binary, port) |
+| `POST` | `/api/nodes/{id}/stop` | Stop the node's whole process tree |
+| `GET` | `/api/nodes/{id}/status` | State, PID, uptime, port conflict, `cpu_percent`, `memory_mb` |
+| `GET` | `/api/nodes/{id}/logs` | Live SSE log stream (`?tail=100&follow=true`) |
+| `DELETE` | `/api/nodes/{id}` | Stop and remove a node |
+
+</details>
+
+<details>
+<summary><b>Error codes</b></summary>
+
+| Code | HTTP | When |
+| :--- | :--: | :--- |
+| `PORT_CONFLICT` | 409 | The node's port is already in use |
+| `BINARY_NOT_FOUND` | 400 | The command's executable isn't on PATH |
+| `INVALID_CWD` | 400 | The working directory doesn't exist |
+| `INVALID_PATH` | 400 | The scan path has invalid Windows characters |
+| `PATH_NOT_FOUND` | 404 | The scan folder doesn't exist |
+| `VALIDATION_ERROR` | 422 | The request body is malformed |
+
+</details>
+
+---
+
+## 🧪 Testing
 
 ```powershell
 python -m pytest -v
 ```
 
----
-
-## API Reference
-
-All errors return a consistent JSON envelope: `{"error": "...", "code": "...", "detail": ...}`.
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Service health check (`{"service": "Statik", "status": "ok"}`). |
-| `GET` | `/api/workspaces` | List all workspaces along with their nodes and edges. |
-| `GET` | `/api/workspaces/{id}` | Fetch a single workspace by ID. |
-| `POST` | `/api/workspaces` | Create a workspace with optional initial nodes and edges. |
-| `DELETE` | `/api/workspaces/{id}` | Stop any running nodes and delete a workspace. |
-| `POST` | `/api/workspaces/scan` | Scan a local folder path; set `create_workspace: true` to persist immediately. |
-| `PUT` | `/api/workspaces/{id}/layout` | Persist updated node `(x, y)` coordinates and optional edges. |
-| `POST` | `/api/workspaces/{id}/boot` | Start all `auto_start` nodes in topological dependency order. |
-| `POST` | `/api/workspaces/{id}/shutdown` | Gracefully stop all running nodes in reverse dependency order. |
-| `POST` | `/api/workspaces/{id}/nodes` | Add a node to an existing workspace. |
-| `DELETE` | `/api/nodes/{id}` | Stop and remove a single node. |
-| `POST` | `/api/nodes/{id}/start` | Spawn a node process (checks CWD, binary availability, and port conflicts). |
-| `POST` | `/api/nodes/{id}/stop` | Cleanly terminate a node's entire process tree. |
-| `GET` | `/api/nodes/{id}/status` | Live PID, state, uptime, port conflict info, `cpu_percent`, and `memory_mb`. |
-| `GET` | `/api/nodes/{id}/logs` | Server-Sent Events (`text/event-stream`) live log stream (`?tail=100&follow=true`). |
-
-Interactive OpenAPI docs are available at **http://127.0.0.1:8000/docs**.
+The suite covers SQLite CRUD, scanning temp folders, starting/stopping real process trees, capturing logs, and error handling for port conflicts, missing binaries, and bad paths.
 
 ---
 
-## License
+## 🛠 Tech Stack
 
-Licensed under the [MIT License](LICENSE).
+| Layer | Tools |
+| :---- | :---- |
+| Backend | FastAPI, Uvicorn, Pydantic v2 |
+| Processes | `subprocess`, `psutil`, `taskkill` fallback |
+| Storage | `sqlite3` (standard library) |
+| Frontend | Vanilla HTML / CSS / JS, SVG, EventSource |
+| Tests | pytest, httpx |
+
+---
+
+## 📄 License
+
+Released under the [MIT License](LICENSE).
+
+<div align="center">
+<sub>Built by <a href="https://github.com/syedhaziqzia">Syed Haziq Zia Naqvi</a></sub>
+</div>
