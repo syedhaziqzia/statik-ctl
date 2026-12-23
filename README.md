@@ -123,13 +123,13 @@ Press `?` anywhere in Statik to open the in-app shortcut overlay.
 
 ```mermaid
 flowchart TD
-    UI["Statik UI (frontend/)<br/>Vanilla HTML · CSS · JS · SVG · SSE"]
-    API["FastAPI Server (backend/main.py)<br/>REST API · Static Mount · JSON Errors"]
-    DB["SQLite Store (backend/db.py)<br/>workspaces · nodes · edges"]
-    DET["Folder Scanner (backend/detector.py)<br/>Python · Node · Vite · Static · Scripts"]
-    PM["Process Manager (backend/process_manager.py)<br/>psutil · Health Checks · Auto-Restart · SSE"]
+    UI["Statik UI - frontend"]
+    API["FastAPI Server - backend/main.py"]
+    DB["SQLite Store - backend/db.py"]
+    DET["Folder Scanner - backend/detector.py"]
+    PM["Process Manager - backend/process_manager.py"]
 
-    UI -- "REST + SSE" --> API
+    UI -->|REST and SSE| API
     API --> DB
     API --> DET
     API --> PM
