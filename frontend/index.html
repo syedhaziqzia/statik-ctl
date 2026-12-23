@@ -21,9 +21,30 @@
 
         <!-- Workspace Cluster: Selector / Inline Rename + DEMO + Rename + New + Delete -->
         <div class="workspace-cluster">
-          <div class="workspace-picker">
-            <label for="workspace-select" class="sr-only">Active Workspace</label>
-            <select id="workspace-select" class="select-control" aria-label="Select workspace"></select>
+          <div id="workspace-picker" class="workspace-picker">
+            <div id="workspace-dropdown" class="ws-dropdown">
+              <button
+                id="workspace-dropdown-trigger"
+                class="ws-dropdown-trigger"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-controls="workspace-dropdown-menu"
+                aria-label="Select workspace"
+              >
+                <span id="workspace-dropdown-label" class="ws-dropdown-label">Loading…</span>
+                <svg class="ws-dropdown-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <div
+                id="workspace-dropdown-menu"
+                class="ws-dropdown-menu hidden"
+                role="listbox"
+                aria-label="Workspaces"
+                tabindex="-1"
+              ></div>
+            </div>
 
             <div id="workspace-rename-wrap" class="workspace-rename-wrap hidden">
               <input

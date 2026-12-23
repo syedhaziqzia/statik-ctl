@@ -366,6 +366,29 @@ def scan_workspace_path(
             node_covered_dirs.add(directory)
 
     # 2. Detect Python / FastAPI projects
+    subdir_has_fastapi = False
+    for subdir in scan_dirs:
+        if subdir == root:
+            continue
+        sub_entries = [
+            subdir / fname
+            for fname in ("main.py", "app.py", "server.py", "asgi.py", "manage.py")
+            if (subdir / fname).is_file()
+        ]
+        if not sub_entries:
+            continue
+        sub_req = ""
+        for manifest in ("requirements.txt", "pyproject.toml", "Pipfile"):
+            mpath = subdir / manifest
+            if mpath.is_file():
+                sub_req += "\n" + _read_text_safe(mpath)
+        if "fastapi" in sub_req.lower() or any(
+            "fastapi" in _read_text_safe(entry).lower() or "FastAPI(" in _read_text_safe(entry)
+            for entry in sub_entries
+        ):
+            subdir_has_fastapi = True
+            break
+
     for directory in scan_dirs:
         req_text = ""
         has_py_manifest = False
@@ -400,6 +423,9 @@ def scan_workspace_path(
                 break
 
         if is_fastapi:
+            if directory == root and not entry_candidates and subdir_has_fastapi:
+                add_stack("python")
+                continue
             add_stack("python")
             add_stack("fastapi")
             port = _allocate_port(8000, used_ports)

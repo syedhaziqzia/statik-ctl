@@ -19,11 +19,18 @@ A local-first visual workspace and process switchboard for mapping, booting, and
 
 ---
 
-<!--
-## Preview
-Add a screenshot at assets/statik-preview.png and uncomment the line below:
-<p align="center"><img src="assets/statik-preview.png" alt="Statik Preview" width="880" /></p>
--->
+<p align="center"><img src="assets/statik-preview.png" alt="Statik Visual Switchboard" width="900" /></p>
+
+<details>
+<summary>More screenshots (Node Inspector &amp; Folder Scan)</summary>
+<br />
+<p align="center">
+  <img src="assets/statik-inspector.png" alt="Statik Node Inspector" width="900" />
+</p>
+<p align="center">
+  <img src="assets/statik-scanned.png" alt="Statik Folder Scan" width="900" />
+</p>
+</details>
 
 ## How to Run Locally (Windows)
 

@@ -42,6 +42,8 @@
     inlinePortSaving: false,
     renamingWorkspace: false,
     renameSaving: false,
+    workspaceMenuOpen: false,
+    workspaceMenuFocusIndex: -1,
     confirmAction: null, // async () => void
     lastScan: null,
     layoutSaveTimer: null,
@@ -50,7 +52,10 @@
   // DOM References
   const el = {
     // Topbar & Workspace Cluster
-    workspaceSelect: document.getElementById("workspace-select"),
+    workspaceDropdown: document.getElementById("workspace-dropdown"),
+    workspaceDropdownTrigger: document.getElementById("workspace-dropdown-trigger"),
+    workspaceDropdownLabel: document.getElementById("workspace-dropdown-label"),
+    workspaceDropdownMenu: document.getElementById("workspace-dropdown-menu"),
     workspaceRenameWrap: document.getElementById("workspace-rename-wrap"),
     workspaceRenameInput: document.getElementById("workspace-rename-input"),
     btnSaveRename: document.getElementById("btn-save-rename"),
@@ -428,17 +433,111 @@
   }
 
   function renderWorkspaceSelect() {
-    el.workspaceSelect.innerHTML = "";
-    for (const ws of state.workspaces) {
-      const opt = document.createElement("option");
-      opt.value = ws.id;
-      opt.textContent = ws.name;
-      el.workspaceSelect.appendChild(opt);
-    }
-    if (state.activeWorkspaceId) {
-      el.workspaceSelect.value = state.activeWorkspaceId;
-    }
+    const activeWs = activeWorkspace();
+    el.workspaceDropdownLabel.textContent = activeWs
+      ? activeWs.name
+      : state.workspaces.length
+        ? state.workspaces[0].name
+        : "No workspaces";
+
+    el.workspaceDropdownMenu.innerHTML = "";
+    state.workspaces.forEach((ws, idx) => {
+      const isActive = ws.id === state.activeWorkspaceId;
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `ws-dropdown-item${isActive ? " active" : ""}`;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(isActive));
+      item.dataset.workspaceId = ws.id;
+      item.dataset.index = String(idx);
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "ws-dropdown-item-name";
+      nameSpan.textContent = ws.name;
+      item.appendChild(nameSpan);
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "ws-dropdown-item-meta";
+      if (ws.is_demo) {
+        const demoPill = document.createElement("span");
+        demoPill.className = "ws-dropdown-demo-pill";
+        demoPill.textContent = "DEMO";
+        metaSpan.appendChild(demoPill);
+      }
+      const checkSpan = document.createElement("span");
+      checkSpan.className = "ws-dropdown-check";
+      checkSpan.setAttribute("aria-hidden", "true");
+      checkSpan.textContent = isActive ? "✓" : "";
+      metaSpan.appendChild(checkSpan);
+      item.appendChild(metaSpan);
+
+      item.addEventListener("mouseenter", () => {
+        setWorkspaceMenuFocus(idx, false);
+      });
+      item.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeWorkspaceDropdown(false);
+        if (ws.id !== state.activeWorkspaceId) {
+          selectWorkspace(ws.id);
+        }
+      });
+
+      el.workspaceDropdownMenu.appendChild(item);
+    });
+
     updateWorkspaceClusterControls();
+  }
+
+  function setWorkspaceMenuFocus(index, scrollIntoView = true) {
+    const items = el.workspaceDropdownMenu.querySelectorAll(".ws-dropdown-item");
+    if (!items.length) {
+      state.workspaceMenuFocusIndex = -1;
+      return;
+    }
+    const len = items.length;
+    const nextIdx = ((index % len) + len) % len;
+    state.workspaceMenuFocusIndex = nextIdx;
+    items.forEach((node, i) => {
+      node.classList.toggle("focused", i === nextIdx);
+    });
+    if (scrollIntoView) {
+      items[nextIdx].scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function openWorkspaceDropdown() {
+    if (state.renamingWorkspace || !state.workspaces.length) return;
+    closeNewWorkspacePopover();
+    closeShortcutsPopover();
+    state.workspaceMenuOpen = true;
+    el.workspaceDropdown.classList.add("open");
+    el.workspaceDropdownMenu.classList.remove("hidden");
+    el.workspaceDropdownTrigger.setAttribute("aria-expanded", "true");
+    const activeIdx = state.workspaces.findIndex((w) => w.id === state.activeWorkspaceId);
+    setWorkspaceMenuFocus(activeIdx >= 0 ? activeIdx : 0, true);
+  }
+
+  function closeWorkspaceDropdown(returnFocus = false) {
+    if (!state.workspaceMenuOpen) return;
+    state.workspaceMenuOpen = false;
+    state.workspaceMenuFocusIndex = -1;
+    el.workspaceDropdown.classList.remove("open");
+    el.workspaceDropdownMenu.classList.add("hidden");
+    el.workspaceDropdownTrigger.setAttribute("aria-expanded", "false");
+    for (const node of el.workspaceDropdownMenu.querySelectorAll(".ws-dropdown-item.focused")) {
+      node.classList.remove("focused");
+    }
+    if (returnFocus) {
+      el.workspaceDropdownTrigger.focus();
+    }
+  }
+
+  function toggleWorkspaceDropdown() {
+    if (state.workspaceMenuOpen) {
+      closeWorkspaceDropdown(false);
+    } else {
+      openWorkspaceDropdown();
+    }
   }
 
   function updateWorkspaceClusterControls() {
@@ -453,9 +552,8 @@
 
   function selectWorkspace(workspaceId) {
     state.activeWorkspaceId = workspaceId;
-    if (workspaceId) {
-      el.workspaceSelect.value = workspaceId;
-    }
+    closeWorkspaceDropdown(false);
+    renderWorkspaceSelect();
 
     cancelWorkspaceRename();
     closeNewWorkspacePopover();
@@ -498,10 +596,11 @@
   function startWorkspaceRename() {
     const ws = activeWorkspace();
     if (!ws) return;
+    closeWorkspaceDropdown(false);
     closeNewWorkspacePopover();
     state.renamingWorkspace = true;
     state.renameSaving = false;
-    el.workspaceSelect.classList.add("hidden");
+    el.workspaceDropdown.classList.add("hidden");
     el.workspaceRenameWrap.classList.remove("hidden");
     el.workspaceRenameInput.disabled = false;
     el.btnSaveRename.disabled = false;
@@ -514,7 +613,7 @@
     state.renamingWorkspace = false;
     state.renameSaving = false;
     el.workspaceRenameWrap.classList.add("hidden");
-    el.workspaceSelect.classList.remove("hidden");
+    el.workspaceDropdown.classList.remove("hidden");
   }
 
   async function saveWorkspaceRename() {
@@ -563,6 +662,7 @@
   /* New Workspace Quick Popover */
 
   function openNewWorkspacePopover() {
+    closeWorkspaceDropdown(false);
     cancelWorkspaceRename();
     closeShortcutsPopover();
     el.newWorkspaceName.value = "";
@@ -2717,9 +2817,36 @@
   /* -------------------- Global Events, Shortcuts, Pan & Drawer Resize -------------------- */
 
   function bindGlobalEvents() {
-    // Workspace Cluster
-    el.workspaceSelect.addEventListener("change", () => {
-      selectWorkspace(el.workspaceSelect.value);
+    // Workspace Cluster (Custom Rounded Dropdown)
+    el.workspaceDropdownTrigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleWorkspaceDropdown();
+    });
+
+    el.workspaceDropdownTrigger.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!state.workspaceMenuOpen) {
+          openWorkspaceDropdown();
+        } else {
+          setWorkspaceMenuFocus(state.workspaceMenuFocusIndex + (e.key === "ArrowDown" ? 1 : -1));
+        }
+      } else if (e.key === "Enter" || e.key === " ") {
+        if (state.workspaceMenuOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          const chosen = state.workspaces[state.workspaceMenuFocusIndex];
+          closeWorkspaceDropdown(true);
+          if (chosen && chosen.id !== state.activeWorkspaceId) {
+            selectWorkspace(chosen.id);
+          }
+        }
+      } else if (e.key === "Escape" && state.workspaceMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeWorkspaceDropdown(true);
+      }
     });
 
     el.btnRenameWorkspace.addEventListener("click", () => {
@@ -2802,6 +2929,9 @@
 
     // Close popovers on outside click
     document.addEventListener("click", (e) => {
+      if (state.workspaceMenuOpen && !el.workspaceDropdown.contains(e.target)) {
+        closeWorkspaceDropdown(false);
+      }
       if (
         !el.newWorkspacePopover.classList.contains("hidden") &&
         !el.newWorkspacePopover.contains(e.target) &&
@@ -2889,6 +3019,29 @@
 
     // Keyboard Shortcuts & Escape Priority Chain
     window.addEventListener("keydown", (e) => {
+      if (state.workspaceMenuOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeWorkspaceDropdown(true);
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setWorkspaceMenuFocus(state.workspaceMenuFocusIndex + (e.key === "ArrowDown" ? 1 : -1));
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const chosen = state.workspaces[state.workspaceMenuFocusIndex];
+          closeWorkspaceDropdown(true);
+          if (chosen && chosen.id !== state.activeWorkspaceId) {
+            selectWorkspace(chosen.id);
+          }
+          return;
+        }
+        return;
+      }
+
       if (e.key === "Escape") {
         if (!el.confirmModal.classList.contains("hidden")) {
           closeConfirmModal();
