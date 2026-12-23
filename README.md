@@ -1,45 +1,64 @@
-<div align="center">
-
-<img src="assets/logo.png" alt="Statik Logo" width="112" />
-
-# Statik
-
-### Visual Workspace &amp; Process Switchboard for Windows
-
-A local-first visual workspace and process switchboard for mapping, booting, and monitoring multi-service dev stacks on Windows — **no Docker, no build step, no cloud.**
-
-<p>
-  <img src="https://img.shields.io/badge/Tests-15%20passing-22c55e?style=flat" alt="Tests: 15 passing" />
-  <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat&logo=fastapi&logoColor=white" alt="FastAPI 0.115+" />
-  <img src="https://img.shields.io/badge/Python-3.10+-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.10+" />
-  <img src="https://img.shields.io/badge/SQLite-Local--First-0ea5e9?style=flat&logo=sqlite&logoColor=white" alt="SQLite" />
-  <img src="https://img.shields.io/badge/Frontend-Vanilla%20JS-ca8a04?style=flat&logo=javascript&logoColor=white" alt="Vanilla JS" />
-  <img src="https://img.shields.io/badge/License-MIT-6366f1?style=flat" alt="License: MIT" />
+<p align="center">
+  <img src="assets/logo.png" alt="Statik Logo" width="108" />
 </p>
 
-<p>
-  <a href="#getting-started">Getting Started</a> &middot;
-  <a href="#quick-walkthrough">Quick Walkthrough</a> &middot;
-  <a href="#key-features">Features</a> &middot;
-  <a href="#keyboard-shortcuts">Shortcuts</a> &middot;
-  <a href="#architecture">Architecture</a> &middot;
-  <a href="#api-reference">API</a>
+<h1 align="center">Statik — Visual Workspace &amp; Process Switchboard</h1>
+
+<p align="center">
+  <strong>A local-first visual workspace and process switchboard for mapping, booting, and monitoring multi-service dev stacks on Windows — with live telemetry, dependency wiring, and zero cloud dependencies.</strong>
 </p>
 
-</div>
+<p align="center">
+  <em>Built as a lightweight, Docker-free, zero-build alternative for orchestrating local dev services.</em>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Tests-15%20passing-brightgreen" alt="Tests: 15 passing" />
+  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white" alt="FastAPI" /></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python" /></a>
+  <img src="https://img.shields.io/badge/SQLite-Local--First-0ea5e9?logo=sqlite&logoColor=white" alt="SQLite" />
+  <img src="https://img.shields.io/badge/Frontend-Vanilla%20JS-ca8a04?logo=javascript&logoColor=white" alt="Vanilla JS" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
+</p>
 
 ---
+
+## 🌟 What Statik Does
+
+- **🚀 Single-Command Launcher:** Run `python statik.py` for automatic port-collision checks, clean FastAPI startup, and instant browser launch — no Docker, no npm build step, no config boilerplate.
+- **🗺️ Visual Monochrome Canvas:** Drag-and-drop service cards with command previews, animated Bezier dependency wires, persisted layouts, and zoom/fit controls.
+- **🎛️ Right-Side Node Inspector:** A non-blocking drawer to create, edit, delete, and wire service nodes without ever leaving the canvas.
+- **🔌 Inline Port &amp; Workspace Controls:** Click any card's `:port` badge to edit ports inline, launch running services in your browser with `↗`, rename workspaces inline, or spin up new workspaces from the topbar.
+- **💓 HTTP Health Checks &amp; Auto-Restart:** Optional localhost health polling (`HEALTHY` / `STARTING` / `UNHEALTHY`) with automatic crash recovery and restart counters.
+- **📊 Live Telemetry &amp; Clean Windows Teardown:** Real-time PID, uptime, and CPU/RAM sparklines via `psutil`, paired with full process-tree cleanup (`psutil` + `taskkill /T /F`) so no orphan processes linger.
+- **🔍 Local Folder Scanner:** Point Statik at any Windows project folder to auto-detect Python/FastAPI, Node/Vite, static HTML, Git metadata, runnable scripts, and `.env` variable names in one click.
+- **📜 Collapsible SSE Log Drawer:** Stays tucked away to keep the canvas roomy, then expands to stream live `stdout`/`stderr` per node with search, error filtering, resize handle, and one-click copy.
+
+---
+
+## 📸 Application Walkthrough &amp; Workflow
+
+### 1. Visual Switchboard &amp; Live Dependency Canvas
+On first launch, Statik seeds a 3-service demo stack. Click **Boot** (or press `B`) to start services in topological dependency order and monitor live wires, health badges, and CPU/RAM sparklines in real time.
 
 <p align="center">
   <img src="assets/statik-preview.png" alt="Statik Visual Switchboard" width="900" />
 </p>
 
 <details>
-<summary><strong>More screenshots</strong> — Node Inspector &amp; Folder Scan</summary>
+<summary><strong>📸 More Screenshots — Node Inspector &amp; Local Folder Scanner</strong></summary>
 <br />
+
+#### 2. Right-Side Node Inspector
+Click any service card (or press `N` to add one) to configure commands, working directories, ports, HTTP health checks, auto-restart behavior, and dependency wires.
+
 <p align="center">
   <img src="assets/statik-inspector.png" alt="Statik Node Inspector" width="900" />
 </p>
+
+#### 3. Local Folder Scanner
+Press `S` (or click **Scan**) and paste any Windows project path to auto-detect stacks, runnable scripts, Git info, and `.env` keys, then import them straight onto the canvas.
+
 <p align="center">
   <img src="assets/statik-scanned.png" alt="Statik Folder Scan" width="900" />
 </p>
@@ -47,81 +66,7 @@ A local-first visual workspace and process switchboard for mapping, booting, and
 
 ---
 
-## Getting Started
-
-### Prerequisites
-
-- [Python 3.10+](https://www.python.org/downloads/)
-- [Git](https://git-scm.com/)
-- Windows 10 / 11 (PowerShell)
-
-### Installation &amp; Launch
-
-1. **Clone the repository**
-
-   ```powershell
-   git clone https://github.com/syedhaziqzia/statik-ctl.git
-   cd statik-ctl
-   ```
-
-2. **Create a virtual environment** *(optional, recommended)*
-
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-
-   > **Note:** If PowerShell blocks script activation, allow local scripts once with:
-   > `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
-
-3. **Install dependencies**
-
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
-4. **Start Statik**
-
-   ```powershell
-   python statik.py
-   ```
-
-   Statik verifies port `8000` is available, starts the local FastAPI server, and automatically opens **http://127.0.0.1:8000** in your browser.
-
-### Useful Launch Options
-
-| Command | Description |
-| :--- | :--- |
-| `python statik.py --port 8001` | Run on a custom port |
-| `python statik.py --no-browser` | Start the server without opening a browser tab |
-| `uvicorn backend.main:app --reload --port 8000` | Run in development mode with auto-reload |
-
----
-
-## Quick Walkthrough
-
-1. **Boot the Demo Workspace** — First launch seeds a 3-service demo stack. Click **Boot** (or press `B`) to start services in dependency order and watch live wires, health badges, and CPU/RAM sparklines.
-2. **Scan a Local Project** — Click **Scan** (`S`) and paste any Windows folder path to auto-detect Python/FastAPI, Node/Vite, static sites, scripts, and `.env` variable names.
-3. **Inspect &amp; Wire Services** — Click any service card (or press `N` to add one) to open the right-side **Node Inspector** drawer to configure commands, health checks, auto-restart, and dependencies. Press `C` to wire connections directly on the canvas.
-4. **Edit Ports Inline** — Click a card's `:port` badge (or `+ port`) to update its port on the spot, and click `↗` while running to open the service in your browser.
-5. **Stream Live Logs** — Press `L` (or click the bottom bar) to expand the SSE log drawer with live search, error filtering, resize handle, and one-click copy.
-
----
-
-## Key Features
-
-- **Single-Command Launcher** — `python statik.py` handles port collision checks, clean startup, and automatic browser launch.
-- **Visual Monochrome Canvas** — Drag-and-drop service cards with command previews, animated Bezier dependency wires, persisted layouts, and zoom/fit controls.
-- **Right-Side Node Inspector** — Non-blocking drawer to create, edit, delete, and wire nodes without leaving the canvas.
-- **Inline Port &amp; Workspace Controls** — Edit ports directly on cards, rename workspaces inline, and switch or create workspaces from the topbar.
-- **HTTP Health Checks &amp; Auto-Restart** — Optional localhost health polling (`HEALTHY` / `STARTING` / `UNHEALTHY`) and automatic crash recovery with restart counters.
-- **Live Telemetry &amp; Clean Windows Teardown** — Real-time PID, uptime, and CPU/RAM sparklines via `psutil`, plus full process-tree cleanup (`psutil` + `taskkill /T /F`) so no orphan processes linger.
-- **Local Folder Scanner** — One-click detection for Python, Node/Vite, static HTML, Git metadata, runnable scripts, and `.env` keys.
-- **Collapsible SSE Log Drawer** — Stays tucked away until needed, then streams live `stdout`/`stderr` per node with search, error filtering, and copy.
-
----
-
-## Keyboard Shortcuts
+## ⌨️ Keyboard Shortcuts
 
 Press `?` anywhere in Statik to open the in-app shortcut overlay.
 
@@ -129,16 +74,46 @@ Press `?` anywhere in Statik to open the in-app shortcut overlay.
 | :--- | :--- |
 | `B` | Boot all `auto_start` services in dependency order |
 | `N` | Create a new service node |
-| `S` | Scan a local folder |
+| `S` | Scan a local project folder |
 | `C` | Connect / wire nodes on the canvas |
 | `F` | Fit canvas to view |
-| `L` | Toggle the live log drawer |
+| `L` | Toggle the live SSE log drawer |
 | `?` | Show keyboard shortcuts |
 | `Esc` | Close active drawer or modal |
 
 ---
 
-## Architecture
+## 🏗️ Project Structure
+
+```text
+statik-ctl/
+├── backend/
+│   ├── main.py              # FastAPI REST API, static mount & JSON error handling
+│   ├── db.py                # Local SQLite persistence (workspaces, nodes, edges)
+│   ├── detector.py          # Local folder scanner (Python, Node/Vite, static, scripts, .env keys)
+│   ├── process_manager.py   # Process orchestration, psutil telemetry, health checks, auto-restart & SSE logs
+│   └── schemas.py           # Pydantic request/response models
+├── frontend/
+│   ├── index.html           # Visual switchboard shell, inspector drawer & log console
+│   ├── styles.css           # Monochrome switchboard styling & responsive layout
+│   ├── app.js               # Canvas interactions, SVG Bezier wiring, SSE streaming & shortcuts
+│   └── logo.png             # App emblem
+├── assets/
+│   ├── logo.png             # Statik logo
+│   ├── statik-preview.png   # Main switchboard canvas preview
+│   ├── statik-inspector.png # Right-side Node Inspector preview
+│   └── statik-scanned.png   # Local Folder Scanner preview
+├── tests/
+│   └── test_statik_ctl.py   # Automated test suite (15 passing tests)
+├── statik.py                # Single-command Windows launcher with port check & browser open
+├── requirements.txt         # Python dependencies
+├── LICENSE                  # MIT License
+└── README.md                # Project documentation & local setup instructions
+```
+
+---
+
+## 🧩 Architecture
 
 ```mermaid
 flowchart TD
@@ -156,9 +131,59 @@ flowchart TD
 
 ---
 
-## API Reference
+## 🚀 Quick Start (Run Locally on Windows)
 
-Interactive Swagger documentation is available at **http://127.0.0.1:8000/docs** while Statik is running.
+Follow these steps to clone and run Statik locally on your machine.
+
+### 1. Prerequisites
+- **Python 3.10+** installed ([python.org](https://www.python.org/downloads/))
+- **Git** installed ([git-scm.com](https://git-scm.com/))
+
+### 2. Clone the Repository
+```powershell
+git clone https://github.com/syedhaziqzia/statik-ctl.git
+cd statik-ctl
+```
+
+### 3. Set Up a Virtual Environment (Optional)
+
+You can run Statik inside an isolated virtual environment or directly with your system Python:
+
+#### Option A: With a Virtual Environment (Recommended)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+> If PowerShell blocks script activation, allow local scripts once:
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+
+#### Option B: Without a Virtual Environment (Direct Run)
+Skip Option A and install dependencies directly with your system Python.
+
+### 4. Install Dependencies
+```powershell
+pip install -r requirements.txt
+```
+
+### 5. Launch Statik
+```powershell
+python statik.py
+```
+Statik verifies port `8000` is free, starts the local server, and opens **[http://127.0.0.1:8000](http://127.0.0.1:8000)** automatically.
+
+| Launch Command | Purpose |
+| :--- | :--- |
+| `python statik.py --port 8001` | Run on a custom port |
+| `python statik.py --no-browser` | Start without opening a browser tab |
+| `uvicorn backend.main:app --reload --port 8000` | Run in development mode with auto-reload |
+
+> **💡 Quick Test:** On first launch, press **`B`** (or click **Boot**) to start the seeded 3-service demo stack, then press **`L`** to watch live logs stream in real time!
+
+---
+
+## 🔌 API Reference
+
+Interactive Swagger docs are available at **[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)** while Statik is running.
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
@@ -183,20 +208,25 @@ Interactive Swagger documentation is available at **http://127.0.0.1:8000/docs**
 
 ---
 
-## Local-First &amp; Security
+## 🔒 Local-First &amp; Security
 
-- **Localhost-only by default** — Binds to `127.0.0.1`, restricts CORS to loopback origins, and limits HTTP health checks strictly to `localhost` / `127.0.0.1` / `[::1]` with no external redirects.
-- **Secrets stay untouched** — The folder scanner reads `.env` variable names only; secret values are never read, logged, or stored.
-- **Zero cloud or telemetry** — All state lives in a local SQLite database (`statik.db`, or a custom path via `STATIK_DB_PATH`) with no external CDNs, analytics, or outbound network calls.
+- **Localhost-only by default:** Binds strictly to `127.0.0.1`, restricts CORS to loopback origins, and limits HTTP health checks to `localhost` / `127.0.0.1` / `[::1]` with no external redirects.
+- **Secrets stay untouched:** The folder scanner reads `.env` variable names only — secret values are never read, logged, or stored.
+- **Zero cloud or telemetry:** All state lives in a local SQLite database (`statik.db`, or a custom path via `STATIK_DB_PATH`) with no external CDNs, analytics, or outbound network calls.
 
 ---
 
-## Testing &amp; License
+## 🧪 Running the Automated Test Suite
 
-Run the test suite:
+Verify workspace persistence, folder detection, dependency ordering, and process lifecycle:
 
 ```powershell
 python -m pytest -v
 ```
+*All 15 automated tests execute locally to confirm engine readiness.*
 
-Released under the [MIT License](LICENSE).
+---
+
+## 📄 License
+
+MIT License © 2026 Syed Haziq Zia Naqvi. See [LICENSE](LICENSE) for details.
