@@ -1,0 +1,1 @@
+"""Statik backend package."""

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Statik — Visual Workspace &amp; Process Switchboard</title>
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <div class="brand" aria-label="Statik">
+          <img class="brand-logo" src="/logo.png" alt="Statik logo" width="28" height="28" />
+          <span class="brand-name">Statik</span>
+        </div>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <div class="workspace-picker">
+          <label for="workspace-select" class="sr-only">Active Workspace</label>
+          <select id="workspace-select" class="select-control" aria-label="Select workspace"></select>
+          <span id="workspace-demo-badge" class="pill pill-muted hidden">DEMO</span>
+        </div>
+
+        <button id="btn-open-scan" class="btn btn-ghost" type="button" title="Scan a local folder to import into Statik">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            <line x1="12" y1="11" x2="12" y2="17"></line>
+            <line x1="9" y1="14" x2="15" y2="14"></line>
+          </svg>
+          <span>Scan Folder</span>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <div id="workspace-summary" class="status-summary" aria-live="polite">
+          <span class="summary-dot" id="summary-dot"></span>
+          <span id="summary-text">0 / 0 running</span>
+        </div>
+
+        <div class="canvas-tools" role="group" aria-label="Canvas controls">
+          <button id="btn-fit-view" class="btn btn-icon" type="button" title="Fit all nodes to view">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
+            </svg>
+            <span class="tool-label">Fit</span>
+          </button>
+        </div>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <div class="workspace-actions">
+          <button id="btn-boot-workspace" class="btn btn-primary" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <polygon points="6 3 20 12 6 21 6 3"></polygon>
+            </svg>
+            <span>Boot Workspace</span>
+          </button>
+          <button id="btn-shutdown-workspace" class="btn btn-outline" type="button">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+            </svg>
+            <span>Shutdown</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Interactive Switchboard Canvas -->
+    <main id="canvas-viewport" class="canvas-viewport" aria-label="Statik switchboard canvas">
+      <div id="canvas-stage" class="canvas-stage">
+        <svg id="wires-layer" class="wires-layer" aria-hidden="true"></svg>
+        <div id="nodes-layer" class="nodes-layer"></div>
+      </div>
+
+      <!-- Empty state when a workspace has 0 nodes -->
+      <div id="canvas-empty" class="canvas-empty hidden">
+        <div class="empty-card">
+          <h2>No services in this workspace</h2>
+          <p>Scan a local project folder to detect Python, FastAPI, Node, Vite, static HTML, and scripts automatically.</p>
+          <button id="btn-empty-scan" class="btn btn-primary" type="button">Scan Local Folder</button>
+        </div>
+      </div>
+
+      <!-- Subtle bottom-right canvas HUD -->
+      <div class="canvas-hud" aria-live="polite">
+        <span id="workspace-root-pill" class="hud-pill" title="Workspace root directory"></span>
+        <span id="layout-save-pill" class="hud-pill hud-pill-accent hidden">Layout saved</span>
+      </div>
+    </main>
+
+    <!-- Bottom-Docked SSE Log Drawer -->
+    <section id="log-drawer" class="log-drawer" aria-label="Live SSE logs">
+      <div id="log-resize-handle" class="drawer-resize-handle" title="Drag to resize log drawer" role="separator" aria-orientation="horizontal"></div>
+
+      <div class="drawer-header">
+        <div class="drawer-header-left">
+          <button id="btn-toggle-drawer" class="btn-drawer-toggle" type="button" aria-expanded="true" title="Collapse or expand log drawer">
+            <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+            <span class="drawer-title">Logs</span>
+          </button>
+
+          <div id="log-tabs" class="log-tabs" role="tablist" aria-label="Filter logs by service node"></div>
+        </div>
+
+        <div class="drawer-header-right">
+          <span id="sse-indicator" class="sse-pill">
+            <span class="sse-dot"></span>
+            <span id="sse-label">SSE</span>
+          </span>
+          <label class="autoscroll-toggle" title="Auto-scroll to latest log lines">
+            <input id="chk-autoscroll" type="checkbox" checked />
+            <span>Auto-scroll</span>
+          </label>
+          <button id="btn-clear-logs" class="btn btn-ghost btn-xs" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div id="log-output" class="log-output" role="log" aria-live="off">
+        <div class="log-empty">Start a service or boot the workspace to stream live logs.</div>
+      </div>
+    </section>
+
+    <!-- Folder Scan Modal -->
+    <div id="scan-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scan-modal-title">
+      <div class="modal">
+        <div class="modal-header">
+          <div>
+            <h2 id="scan-modal-title">Scan Local Folder</h2>
+            <p class="modal-subtitle">Detect Python/FastAPI, Node/Vite, static HTML, .git, .env keys, and scripts.</p>
+          </div>
+          <button id="btn-close-scan" class="btn btn-icon" type="button" aria-label="Close modal">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
+        <form id="scan-form" class="modal-body" novalidate>
+          <div class="form-group">
+            <label for="scan-path-input">Local Folder Path</label>
+            <div class="input-row">
+              <input
+                id="scan-path-input"
+                class="text-input mono"
+                type="text"
+                placeholder="D:\projects\my-app"
+                autocomplete="off"
+                spellcheck="false"
+                required
+              />
+              <button id="btn-run-scan" class="btn btn-outline" type="submit">Scan</button>
+            </div>
+            <span class="field-hint">Quoted Windows paths from &ldquo;Copy as path&rdquo; are supported automatically.</span>
+          </div>
+
+          <div class="form-group">
+            <label for="scan-name-input">Workspace Name <span class="muted">(optional)</span></label>
+            <input
+              id="scan-name-input"
+              class="text-input"
+              type="text"
+              placeholder="Auto-detected from folder name"
+              autocomplete="off"
+            />
+          </div>
+
+          <div id="scan-error" class="alert alert-error hidden" role="alert"></div>
+
+          <div id="scan-preview" class="scan-preview hidden">
+            <div class="scan-preview-meta">
+              <div class="scan-meta-row">
+                <span class="meta-label">Detected Stacks</span>
+                <div id="scan-stacks" class="chip-group"></div>
+              </div>
+              <div class="scan-meta-row" id="scan-git-row">
+                <span class="meta-label">Repository</span>
+                <span id="scan-git-value" class="mono muted-bright"></span>
+              </div>
+              <div class="scan-meta-row" id="scan-env-row">
+                <span class="meta-label">.env Keys</span>
+                <span id="scan-env-value" class="mono muted-bright"></span>
+              </div>
+            </div>
+
+            <div class="scan-nodes-header">
+              <span class="meta-label">Detected Services &amp; Scripts</span>
+              <span id="scan-nodes-count" class="pill pill-muted">0 nodes</span>
+            </div>
+            <div id="scan-nodes-list" class="scan-nodes-list"></div>
+          </div>
+        </form>
+
+        <div class="modal-footer">
+          <button id="btn-cancel-scan" class="btn btn-ghost" type="button">Cancel</button>
+          <button id="btn-import-scan" class="btn btn-primary" type="button" disabled>Import Workspace</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
