@@ -18,17 +18,21 @@ from backend.db import Database, DatabaseError, REPO_ROOT
 from backend.detector import DetectorError, scan_workspace_path
 from backend.process_manager import ProcessManager, ProcessManagerError
 from backend.schemas import (
+    EdgeCreate,
+    EdgeOut,
     ErrorResponse,
     LayoutUpdateRequest,
     NodeActionOutcome,
     NodeCreate,
     NodeOut,
     NodeStatusOut,
+    NodeUpdate,
     WorkspaceBatchActionResponse,
     WorkspaceCreate,
     WorkspaceOut,
     WorkspaceScanRequest,
     WorkspaceScanResponse,
+    WorkspaceUpdate,
 )
 
 DEFAULT_FRONTEND_DIR = REPO_ROOT / "frontend"
@@ -93,7 +97,7 @@ def create_app(
     application = FastAPI(
         title="Statik",
         description="Statik — Windows-first visual workspace & local process switchboard.",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     application.state.db = database
@@ -207,6 +211,17 @@ def create_app(
     def create_workspace(payload: WorkspaceCreate, request: Request) -> dict[str, Any]:
         return request.app.state.db.create_workspace(payload)
 
+    @application.put("/api/workspaces/{workspace_id}", response_model=WorkspaceOut)
+    def update_workspace(
+        workspace_id: str, payload: WorkspaceUpdate, request: Request
+    ) -> dict[str, Any]:
+        updated = request.app.state.db.update_workspace(workspace_id, payload)
+        if not updated:
+            raise HTTPException(
+                status_code=404, detail=f"Workspace '{workspace_id}' not found."
+            )
+        return updated
+
     @application.delete("/api/workspaces/{workspace_id}")
     def delete_workspace(workspace_id: str, request: Request) -> dict[str, Any]:
         ws = request.app.state.db.get_workspace(workspace_id)
@@ -257,6 +272,16 @@ def create_app(
     ) -> dict[str, Any]:
         return request.app.state.db.create_node(workspace_id, payload)
 
+    @application.put("/api/nodes/{node_id}", response_model=NodeOut)
+    def update_node(
+        node_id: str, payload: NodeUpdate, request: Request
+    ) -> dict[str, Any]:
+        updated = request.app.state.db.update_node(node_id, payload)
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found.")
+        request.app.state.pm.sync_node_config(updated)
+        return updated
+
     @application.delete("/api/nodes/{node_id}")
     def delete_node(node_id: str, request: Request) -> dict[str, Any]:
         node = request.app.state.db.get_node(node_id)
@@ -265,6 +290,21 @@ def create_app(
         request.app.state.pm.stop_node(node)
         request.app.state.db.delete_node(node_id)
         return {"deleted": True, "node_id": node_id}
+
+    @application.post(
+        "/api/workspaces/{workspace_id}/edges", response_model=EdgeOut, status_code=201
+    )
+    def add_edge_to_workspace(
+        workspace_id: str, payload: EdgeCreate, request: Request
+    ) -> dict[str, Any]:
+        return request.app.state.db.create_edge(workspace_id, payload)
+
+    @application.delete("/api/edges/{edge_id}")
+    def delete_edge(edge_id: str, request: Request) -> dict[str, Any]:
+        deleted = request.app.state.db.delete_edge(edge_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Edge '{edge_id}' not found.")
+        return {"deleted": True, "edge_id": edge_id}
 
     # ---- Process control & telemetry endpoints ----
 

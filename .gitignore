@@ -12,15 +12,13 @@ venv/
 env/
 
 # Local SQLite database & WAL files
-statik.db
-statik.db-shm
-statik.db-wal
+statik.db*
 *.sqlite3
 
 # Environment & secrets
 .env
-.env.local
-.env.*.local
+.env*
+!.env.example
 
 # OS & Editor artifacts
 .DS_Store

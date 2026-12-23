@@ -11,6 +11,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -139,6 +142,79 @@ class NodeLogBuffer:
             ]
 
 
+HEALTH_STARTUP_GRACE_SECONDS = 10.0
+HEALTH_CHECK_TIMEOUT_SECONDS = 0.4
+HEALTH_CACHE_OK_TTL_SECONDS = 1.0
+HEALTH_CACHE_FAIL_TTL_SECONDS = 0.2
+AUTO_RESTART_DELAY_SECONDS = 1.0
+AUTO_RESTART_WINDOW_SECONDS = 60.0
+AUTO_RESTART_MAX_ATTEMPTS = 5
+_ALLOWED_HEALTH_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def resolve_local_health_url(
+    health_url: Optional[str], port: Optional[int]
+) -> Optional[str]:
+    """Resolve and validate a localhost-only HTTP(S) health check URL."""
+    if not health_url:
+        return None
+    raw = health_url.strip()
+    if not raw:
+        return None
+
+    if raw.startswith("/"):
+        if port is None:
+            return None
+        candidate = f"http://127.0.0.1:{int(port)}{raw}"
+    else:
+        candidate = raw
+
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.username or parsed.password:
+        return None
+    hostname = (parsed.hostname or "").lower()
+    if hostname not in _ALLOWED_HEALTH_HOSTS:
+        return None
+    return candidate
+
+
+class _LocalOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Restrict HTTP redirects during health checks strictly to localhost targets."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        if not resolve_local_health_url(resolved, None):
+            raise urllib.error.URLError("Health check redirect blocked (non-local host).")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+_HEALTH_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _LocalOnlyRedirectHandler(),
+)
+
+
+def probe_http_health(url: str, timeout: float = HEALTH_CHECK_TIMEOUT_SECONDS) -> bool:
+    """Perform a fast localhost-only HTTP GET health check (2xx -> True)."""
+    if not resolve_local_health_url(url, None):
+        return False
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={"User-Agent": "Statik-HealthCheck"},
+    )
+    try:
+        with _HEALTH_OPENER.open(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", None)
+            if status is None:
+                status = resp.getcode()
+            return status is not None and 200 <= int(status) < 300
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
 @dataclass
 class ManagedProcess:
     """In-memory runtime tracking record for a Statik node."""
@@ -149,6 +225,11 @@ class ManagedProcess:
     command: str
     cwd: str
     port: Optional[int] = None
+    workspace_root: str = ""
+    node_config: dict[str, Any] = field(default_factory=dict)
+    auto_restart: bool = False
+    restart_count: int = 0
+    restart_timestamps: list[float] = field(default_factory=list)
     popen: Optional[subprocess.Popen[str]] = None
     pid: Optional[int] = None
     state: str = "stopped"
@@ -157,6 +238,11 @@ class ManagedProcess:
     exit_code: Optional[int] = None
     last_error: Optional[str] = None
     stop_requested: bool = False
+    stop_event: threading.Event = field(default_factory=threading.Event)
+    ever_healthy: bool = False
+    last_health_check_at: Optional[float] = None
+    last_health_url: Optional[str] = None
+    last_health_ok: Optional[bool] = None
     ps_proc: Optional[psutil.Process] = None
     threads: list[threading.Thread] = field(default_factory=list)
 
@@ -385,12 +471,27 @@ class ProcessManager:
             except OSError:
                 pass
 
+    def sync_node_config(self, node: dict[str, Any]) -> None:
+        """Update cached node configuration on an active ManagedProcess after edits."""
+        node_id = node["id"]
+        with self._lock:
+            managed = self._processes.get(node_id)
+            if not managed:
+                return
+            managed.node_config = dict(node)
+            managed.name = node["name"]
+            managed.auto_restart = bool(node.get("auto_restart", False))
+            managed.last_health_check_at = None
+
     def _exit_watcher(self, managed: ManagedProcess) -> None:
         popen = managed.popen
         if popen is None:
             return
         exit_code = popen.wait()
         log_buf = self.get_log_buffer(managed.node_id)
+        should_auto_restart = False
+        limit_exceeded = False
+
         with self._lock:
             # Ignore stale watcher if node was restarted
             if self._processes.get(managed.node_id) is not managed:
@@ -401,23 +502,136 @@ class ProcessManager:
             else:
                 managed.state = "crashed"
                 managed.last_error = f"Process exited with code {exit_code}."
+                if managed.auto_restart:
+                    now = time.monotonic()
+                    recent = [
+                        t
+                        for t in managed.restart_timestamps
+                        if now - t < AUTO_RESTART_WINDOW_SECONDS
+                    ]
+                    managed.restart_timestamps = recent
+                    if len(recent) >= AUTO_RESTART_MAX_ATTEMPTS:
+                        limit_exceeded = True
+                        managed.last_error = (
+                            f"Process exited with code {exit_code}. "
+                            f"Auto-restart limit reached ({AUTO_RESTART_MAX_ATTEMPTS}/{AUTO_RESTART_MAX_ATTEMPTS} in {int(AUTO_RESTART_WINDOW_SECONDS)}s)."
+                        )
+                    else:
+                        should_auto_restart = True
+
         log_buf.append("system", f"[Statik] Process exited with code {exit_code}.")
+
+        if limit_exceeded:
+            log_buf.append(
+                "system",
+                f"[Statik] Auto-restart limit reached for '{managed.name}' "
+                f"({AUTO_RESTART_MAX_ATTEMPTS}/{AUTO_RESTART_MAX_ATTEMPTS} in {int(AUTO_RESTART_WINDOW_SECONDS)}s).",
+            )
+            return
+
+        if not should_auto_restart:
+            return
+
+        # Back off briefly; stop_node/stop_all wakes this immediately.
+        if managed.stop_event.wait(timeout=AUTO_RESTART_DELAY_SECONDS):
+            return
+
+        with self._lock:
+            if (
+                self._processes.get(managed.node_id) is not managed
+                or managed.stop_requested
+                or not managed.auto_restart
+            ):
+                return
+            now = time.monotonic()
+            recent = [
+                t
+                for t in managed.restart_timestamps
+                if now - t < AUTO_RESTART_WINDOW_SECONDS
+            ]
+            if len(recent) >= AUTO_RESTART_MAX_ATTEMPTS:
+                managed.restart_timestamps = recent
+                managed.last_error = (
+                    f"Process exited with code {exit_code}. "
+                    f"Auto-restart limit reached ({AUTO_RESTART_MAX_ATTEMPTS}/{AUTO_RESTART_MAX_ATTEMPTS} in {int(AUTO_RESTART_WINDOW_SECONDS)}s)."
+                )
+                return
+            attempt = len(recent) + 1
+            recent.append(now)
+            next_restart_count = managed.restart_count + 1
+            node_cfg = dict(managed.node_config) if managed.node_config else {
+                "id": managed.node_id,
+                "workspace_id": managed.workspace_id,
+                "name": managed.name,
+                "command": managed.command,
+                "cwd": managed.cwd,
+                "port": managed.port,
+                "auto_restart": managed.auto_restart,
+            }
+            ws_root = managed.workspace_root
+
+        log_buf.append(
+            "system",
+            f"[Statik] Auto-restarting '{managed.name}' (attempt {attempt}/{AUTO_RESTART_MAX_ATTEMPTS})...",
+        )
+
+        try:
+            self._spawn_node(
+                node_cfg,
+                workspace_root=ws_root,
+                restart_count=next_restart_count,
+                restart_timestamps=recent,
+                expected_previous=managed,
+            )
+        except ProcessManagerError as exc:
+            log_buf.append(
+                "system",
+                f"[Statik] Auto-restart failed for '{managed.name}': {exc.message}",
+            )
+            with self._lock:
+                if self._processes.get(managed.node_id) is managed:
+                    managed.state = "crashed"
+                    managed.last_error = exc.message
 
     def start_node(self, node: dict[str, Any], workspace_root: str = "") -> NodeStatusOut:
         """Spawn a local process for the given node definition."""
         node_id = node["id"]
-        workspace_id = node["workspace_id"]
-        name = node["name"]
-        command = node.get("command", "")
-        port = node.get("port")
-        node_env = node.get("env") or {}
-
         with self._lock:
             existing = self._processes.get(node_id)
             if existing and self._is_alive(existing):
                 status = self.get_status(node)
                 status.already_running = True
                 return status
+            if existing:
+                # Cancel any pending auto-restart from a previous crashed instance
+                existing.stop_requested = True
+                existing.stop_event.set()
+
+        self._spawn_node(
+            node,
+            workspace_root=workspace_root,
+            restart_count=0,
+            restart_timestamps=[],
+            expected_previous=None,
+        )
+        return self.get_status(node)
+
+    def _spawn_node(
+        self,
+        node: dict[str, Any],
+        workspace_root: str = "",
+        restart_count: int = 0,
+        restart_timestamps: Optional[list[float]] = None,
+        expected_previous: Optional[ManagedProcess] = None,
+    ) -> Optional[ManagedProcess]:
+        """Internal process launcher shared by manual start and auto-restart."""
+        node_id = node["id"]
+        workspace_id = node["workspace_id"]
+        name = node["name"]
+        command = node.get("command", "")
+        port = node.get("port")
+        node_env = node.get("env") or {}
+        auto_restart = bool(node.get("auto_restart", False))
 
         cwd = validate_cwd(node.get("cwd", ""), fallback=workspace_root or os.getcwd())
         launch_cmd, _ = resolve_command_for_windows(command)
@@ -430,6 +644,14 @@ class ProcessManager:
                     owner_pid=probe.owner_pid,
                     owner_name=probe.owner_name,
                 )
+
+        if expected_previous is not None:
+            with self._lock:
+                if (
+                    self._processes.get(node_id) is not expected_previous
+                    or expected_previous.stop_requested
+                ):
+                    return None
 
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
@@ -485,6 +707,11 @@ class ProcessManager:
             command=command,
             cwd=cwd,
             port=port,
+            workspace_root=workspace_root,
+            node_config=dict(node),
+            auto_restart=auto_restart,
+            restart_count=restart_count,
+            restart_timestamps=list(restart_timestamps or []),
             popen=popen,
             pid=popen.pid,
             state="running",
@@ -495,6 +722,20 @@ class ProcessManager:
             stop_requested=False,
             ps_proc=ps_proc,
         )
+
+        # If a manual stop raced with an auto-restart spawn, clean up immediately.
+        if expected_previous is not None:
+            with self._lock:
+                if (
+                    self._processes.get(node_id) is not expected_previous
+                    or expected_previous.stop_requested
+                ):
+                    kill_process_tree(popen.pid, timeout=2.0)
+                    return None
+                self._processes[node_id] = managed
+        else:
+            with self._lock:
+                self._processes[node_id] = managed
 
         stdout_t = threading.Thread(
             target=self._pipe_reader,
@@ -516,15 +757,12 @@ class ProcessManager:
         )
         managed.threads = [stdout_t, stderr_t, watcher_t]
 
-        with self._lock:
-            self._processes[node_id] = managed
-
         stdout_t.start()
         stderr_t.start()
         watcher_t.start()
 
         log_buf.append("system", f"[Statik] Started '{name}' (PID {popen.pid}).")
-        return self.get_status(node)
+        return managed
 
     def stop_node(self, node: dict[str, Any], timeout: float = 4.0) -> NodeStatusOut:
         """Stop a running node cleanly using recursive process-tree termination."""
@@ -534,6 +772,7 @@ class ProcessManager:
             if not managed:
                 return self.get_status(node)
             managed.stop_requested = True
+            managed.stop_event.set()
             pid = managed.pid
             popen = managed.popen
 
@@ -555,16 +794,69 @@ class ProcessManager:
                         pass
 
         with self._lock:
-            managed.state = "stopped"
-            if popen is not None and popen.returncode is not None:
-                managed.exit_code = popen.returncode
+            if self._processes.get(node_id) is managed:
+                managed.state = "stopped"
+                if popen is not None and popen.returncode is not None:
+                    managed.exit_code = popen.returncode
 
         return self.get_status(node)
 
+    def _evaluate_health(
+        self, managed: Optional[ManagedProcess], resolved_url: Optional[str], alive: bool
+    ) -> tuple[str, Optional[str]]:
+        """Evaluate HTTP health check status and optional state override for a node."""
+        if not alive or managed is None or not resolved_url:
+            return "none", None
+
+        now = time.monotonic()
+        cached_ok: Optional[bool] = None
+
+        with self._lock:
+            if (
+                managed.last_health_url == resolved_url
+                and managed.last_health_check_at is not None
+                and managed.last_health_ok is not None
+            ):
+                ttl = (
+                    HEALTH_CACHE_OK_TTL_SECONDS
+                    if managed.last_health_ok
+                    else HEALTH_CACHE_FAIL_TTL_SECONDS
+                )
+                if now - managed.last_health_check_at < ttl:
+                    cached_ok = managed.last_health_ok
+
+        if cached_ok is None:
+            ok = probe_http_health(resolved_url, timeout=HEALTH_CHECK_TIMEOUT_SECONDS)
+            with self._lock:
+                managed.last_health_url = resolved_url
+                managed.last_health_check_at = time.monotonic()
+                managed.last_health_ok = ok
+                if ok:
+                    managed.ever_healthy = True
+                ever_healthy = managed.ever_healthy
+                started_mono = managed.started_monotonic
+        else:
+            ok = cached_ok
+            with self._lock:
+                ever_healthy = managed.ever_healthy
+                started_mono = managed.started_monotonic
+
+        if ok:
+            return "healthy", "running"
+
+        elapsed = (
+            time.monotonic() - started_mono if started_mono is not None else 0.0
+        )
+        if not ever_healthy and elapsed < HEALTH_STARTUP_GRACE_SECONDS:
+            return "starting", "starting"
+        return "unhealthy", "running"
+
     def get_status(self, node: dict[str, Any]) -> NodeStatusOut:
-        """Return live process and port status for a node."""
+        """Return live process, port, and health status for a node."""
         node_id = node["id"]
         port = node.get("port")
+        health_url = node.get("health_url")
+        auto_restart = bool(node.get("auto_restart", False))
         with self._lock:
             managed = self._processes.get(node_id)
             alive = self._is_alive(managed) if managed else False
@@ -583,6 +875,7 @@ class ProcessManager:
             command = managed.command if managed else node.get("command")
             cwd = managed.cwd if managed else node.get("cwd")
             ps_proc = managed.ps_proc if (managed and alive) else None
+            restart_count = managed.restart_count if managed else 0
 
         cpu_percent: Optional[float] = None
         memory_mb: Optional[float] = None
@@ -629,6 +922,13 @@ class ProcessManager:
                     if probe.owner_pid not in owned_pids:
                         port_conflict = True
 
+        resolved_health_url = resolve_local_health_url(health_url, port)
+        health_status, state_override = self._evaluate_health(
+            managed, resolved_health_url, alive
+        )
+        if state_override is not None:
+            state = state_override
+
         return NodeStatusOut(
             node_id=node_id,
             workspace_id=node.get("workspace_id"),
@@ -649,15 +949,21 @@ class ProcessManager:
             command=command,
             cwd=cwd,
             last_error=last_error,
+            health_url=health_url,
+            health_status=health_status,  # type: ignore[arg-type]
+            auto_restart=auto_restart,
+            restart_count=restart_count,
         )
 
     def stop_all(self) -> None:
         """Stop every running process managed by Statik (called on server shutdown)."""
         with self._lock:
             tracked = list(self._processes.values())
+            for managed in tracked:
+                managed.stop_requested = True
+                managed.stop_event.set()
         for managed in tracked:
             if managed.pid is not None and self._is_alive(managed):
-                managed.stop_requested = True
                 kill_process_tree(managed.pid, timeout=3.0)
                 if managed.popen is not None:
                     try:

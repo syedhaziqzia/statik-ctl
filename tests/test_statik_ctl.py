@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import socket
+import sqlite3
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -11,7 +14,7 @@ import psutil
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.db import Database
+from backend.db import Database, REPO_ROOT
 from backend.detector import DetectorError, scan_workspace_path
 from backend.main import create_app
 from backend.schemas import EdgeCreate, LayoutUpdateRequest, NodeCreate, NodePositionUpdate, WorkspaceCreate
@@ -455,6 +458,22 @@ def test_port_conflict_missing_binary_and_invalid_cwd(client: TestClient, tmp_pa
 
 
 def test_workspace_boot_shutdown_and_demo_workspace(client: TestClient):
+    # If the user already has the Demo Workspace running on 18101/18102,
+    # remap the test DB's demo nodes to free ports so pytest stays isolated.
+    ws_data = client.get("/api/workspaces/demo-workspace").json()
+    for node in ws_data["nodes"]:
+        port = node.get("port")
+        if port is not None:
+            st = client.get(f"/api/nodes/{node['id']}/status").json()
+            if st["port_in_use"]:
+                new_port = _get_free_port()
+                updated_cmd = node["command"].replace(str(port), str(new_port))
+                upd = client.put(
+                    f"/api/nodes/{node['id']}",
+                    json={"port": new_port, "command": updated_cmd},
+                )
+                assert upd.status_code == 200
+
     # Boot the built-in Demo Workspace
     boot_resp = client.post("/api/workspaces/demo-workspace/boot")
     assert boot_resp.status_code == 200
@@ -503,3 +522,559 @@ def test_optional_frontend_static_mount(tmp_path: Path):
         health_resp = c.get("/api/health")
         assert health_resp.status_code == 200
         assert health_resp.json() == {"service": "Statik", "status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# 4. v0.2 Features: Node Editing, Edge CRUD, Migrations, Health, Auto-Restart, CLI
+# ---------------------------------------------------------------------------
+
+
+def test_put_node_edit_and_clear_optional_fields(client: TestClient, tmp_path: Path):
+    ws_resp = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Edit Node WS",
+            "root_path": str(tmp_path),
+            "nodes": [
+                {
+                    "id": "edit-node-1",
+                    "name": "Initial API",
+                    "kind": "fastapi",
+                    "command": "python -c \"print('v1')\"",
+                    "cwd": str(tmp_path),
+                    "port": 19101,
+                    "env": {"APP_ENV": "dev"},
+                    "health_url": "/health",
+                    "auto_restart": True,
+                }
+            ],
+        },
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    # Update fields via PUT /api/nodes/{id}
+    upd_resp = client.put(
+        "/api/nodes/edit-node-1",
+        json={
+            "name": "Updated API",
+            "kind": "api",
+            "command": "python -u -c \"print('v2')\"",
+            "port": 19102,
+            "env": {"APP_ENV": "staging", "LOG_LEVEL": "debug"},
+            "health_url": "/readyz",
+            "auto_restart": False,
+            "auto_start": False,
+        },
+    )
+    assert upd_resp.status_code == 200
+    updated = upd_resp.json()
+    assert updated["name"] == "Updated API"
+    assert updated["kind"] == "api"
+    assert updated["command"] == "python -u -c \"print('v2')\""
+    assert updated["port"] == 19102
+    assert updated["env"] == {"APP_ENV": "staging", "LOG_LEVEL": "debug"}
+    assert updated["health_url"] == "/readyz"
+    assert updated["auto_restart"] is False
+    assert updated["auto_start"] is False
+
+    # Clear optional fields (port, health_url) with explicit null while preserving others
+    clear_resp = client.put(
+        "/api/nodes/edit-node-1",
+        json={
+            "port": None,
+            "health_url": None,
+            "auto_restart": True,
+        },
+    )
+    assert clear_resp.status_code == 200
+    cleared = clear_resp.json()
+    assert cleared["port"] is None
+    assert cleared["health_url"] is None
+    assert cleared["auto_restart"] is True
+    assert cleared["name"] == "Updated API"
+    assert cleared["command"] == "python -u -c \"print('v2')\""
+    assert cleared["env"] == {"APP_ENV": "staging", "LOG_LEVEL": "debug"}
+
+    # Verify persistence via workspace fetch
+    ws_fetch = client.get(f"/api/workspaces/{ws_id}")
+    assert ws_fetch.status_code == 200
+    persisted_node = ws_fetch.json()["nodes"][0]
+    assert persisted_node["port"] is None
+    assert persisted_node["health_url"] is None
+    assert persisted_node["auto_restart"] is True
+
+    # Non-existent node returns 404
+    missing = client.put("/api/nodes/does-not-exist", json={"name": "Nope"})
+    assert missing.status_code == 404
+
+
+def test_edges_create_validation_and_delete(client: TestClient, tmp_path: Path):
+    ws1 = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Edge WS 1",
+            "root_path": str(tmp_path),
+            "nodes": [
+                {"id": "edge-n1", "name": "Frontend", "kind": "vite", "command": "python -c \"print(1)\""},
+                {"id": "edge-n2", "name": "Backend", "kind": "fastapi", "command": "python -c \"print(2)\""},
+            ],
+        },
+    ).json()
+    ws2 = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Edge WS 2",
+            "root_path": str(tmp_path),
+            "nodes": [
+                {"id": "edge-n3", "name": "Other Service", "kind": "service", "command": "python -c \"print(3)\""},
+            ],
+        },
+    ).json()
+
+    # Create valid edge
+    create_resp = client.post(
+        f"/api/workspaces/{ws1['id']}/edges",
+        json={
+            "source_node_id": "edge-n1",
+            "target_node_id": "edge-n2",
+            "label": "calls API",
+            "kind": "http",
+        },
+    )
+    assert create_resp.status_code == 201
+    edge = create_resp.json()
+    assert edge["workspace_id"] == ws1["id"]
+    assert edge["source_node_id"] == "edge-n1"
+    assert edge["target_node_id"] == "edge-n2"
+    assert edge["label"] == "calls API"
+    assert edge["kind"] == "http"
+
+    # Reject self-loop
+    self_loop = client.post(
+        f"/api/workspaces/{ws1['id']}/edges",
+        json={
+            "source_node_id": "edge-n1",
+            "target_node_id": "edge-n1",
+            "label": "self",
+        },
+    )
+    assert self_loop.status_code == 400
+    assert self_loop.json()["code"] == "SELF_LOOP_EDGE"
+
+    # Reject cross-workspace node
+    cross_ws = client.post(
+        f"/api/workspaces/{ws1['id']}/edges",
+        json={
+            "source_node_id": "edge-n1",
+            "target_node_id": "edge-n3",
+            "label": "cross",
+        },
+    )
+    assert cross_ws.status_code == 400
+    assert cross_ws.json()["code"] == "INVALID_EDGE"
+
+    # Reject unknown node
+    unknown_node = client.post(
+        f"/api/workspaces/{ws1['id']}/edges",
+        json={
+            "source_node_id": "edge-n1",
+            "target_node_id": "ghost-node",
+            "label": "ghost",
+        },
+    )
+    assert unknown_node.status_code == 400
+    assert unknown_node.json()["code"] == "INVALID_EDGE"
+
+    # Verify edge is present, then delete it
+    ws1_after = client.get(f"/api/workspaces/{ws1['id']}").json()
+    assert any(e["id"] == edge["id"] for e in ws1_after["edges"])
+
+    del_resp = client.delete(f"/api/edges/{edge['id']}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+
+    ws1_final = client.get(f"/api/workspaces/{ws1['id']}").json()
+    assert all(e["id"] != edge["id"] for e in ws1_final["edges"])
+
+    # Deleting non-existent edge returns 404
+    del_again = client.delete(f"/api/edges/{edge['id']}")
+    assert del_again.status_code == 404
+
+
+def test_legacy_sqlite_schema_migration(tmp_path: Path):
+    legacy_db = tmp_path / "legacy_v01.db"
+    now = "2026-01-01T00:00:00+00:00"
+
+    # Build a v0.1 SQLite schema without health_url or auto_restart columns
+    conn = sqlite3.connect(str(legacy_db))
+    conn.executescript(
+        """
+        CREATE TABLE workspaces (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            root_path TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            is_demo INTEGER NOT NULL DEFAULT 0,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE nodes (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'service',
+            command TEXT NOT NULL DEFAULT '',
+            cwd TEXT NOT NULL DEFAULT '',
+            port INTEGER,
+            env_json TEXT NOT NULL DEFAULT '{}',
+            x REAL NOT NULL DEFAULT 0.0,
+            y REAL NOT NULL DEFAULT 0.0,
+            auto_start INTEGER NOT NULL DEFAULT 1,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE edges (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            source_node_id TEXT NOT NULL,
+            target_node_id TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'dependency'
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO workspaces VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("demo-workspace", "Demo Workspace", str(tmp_path), "Legacy demo", 1, "{}", now, now),
+    )
+    conn.execute(
+        "INSERT INTO workspaces VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("ws-legacy", "Legacy App", str(tmp_path), "Existing user data", 0, "{}", now, now),
+    )
+    conn.execute(
+        "INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "demo-api",
+            "demo-workspace",
+            "Demo Python API",
+            "fastapi",
+            "python -c \"print('demo')\"",
+            str(tmp_path),
+            18101,
+            '{"STATIK_DEMO":"1"}',
+            80.0,
+            185.0,
+            1,
+            "{}",
+            now,
+            now,
+        ),
+    )
+    conn.execute(
+        "INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "legacy-node",
+            "ws-legacy",
+            "Legacy Worker",
+            "script",
+            "python -c \"print('legacy')\"",
+            str(tmp_path),
+            9090,
+            '{"CUSTOM_KEY":"kept"}',
+            120.0,
+            240.0,
+            1,
+            '{"tier":"core"}',
+            now,
+            now,
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    # Run init_db() twice to confirm safe, idempotent migration with zero data loss
+    db = Database(db_path=legacy_db)
+    db.init_db(seed_demo=True)
+    db.init_db(seed_demo=True)
+
+    check_conn = sqlite3.connect(str(legacy_db))
+    cols = {r[1] for r in check_conn.execute("PRAGMA table_info(nodes)").fetchall()}
+    check_conn.close()
+    assert "health_url" in cols
+    assert "auto_restart" in cols
+
+    # Verify custom data survived intact with safe defaults
+    legacy_node = db.get_node("legacy-node")
+    assert legacy_node is not None
+    assert legacy_node["name"] == "Legacy Worker"
+    assert legacy_node["port"] == 9090
+    assert legacy_node["env"] == {"CUSTOM_KEY": "kept"}
+    assert legacy_node["meta"] == {"tier": "core"}
+    assert legacy_node["health_url"] is None
+    assert legacy_node["auto_restart"] is False
+
+    # Verify demo-api received the /health backfill
+    demo_api = db.get_node("demo-api")
+    assert demo_api is not None
+    assert demo_api["health_url"] == "/health"
+    assert demo_api["auto_restart"] is False
+
+
+def test_http_health_check_lifecycle(client: TestClient, tmp_path: Path):
+    port = _get_free_port()
+    ready_flag = tmp_path / "ready.flag"
+    server_script = tmp_path / "health_server.py"
+    server_script.write_text(
+        "import http.server, json\n"
+        "from pathlib import Path\n"
+        f"FLAG = Path(r'{ready_flag}')\n"
+        "class Handler(http.server.BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        if self.path == '/health' and FLAG.exists():\n"
+        "            self.send_response(200)\n"
+        "            self.send_header('Content-Type', 'application/json')\n"
+        "            self.end_headers()\n"
+        "            self.wfile.write(json.dumps({'status': 'ok'}).encode())\n"
+        "        else:\n"
+        "            self.send_response(503)\n"
+        "            self.end_headers()\n"
+        "            self.wfile.write(b'starting')\n"
+        "    def log_message(self, fmt, *args):\n"
+        "        pass\n"
+        f"http.server.ThreadingHTTPServer(('127.0.0.1', {port}), Handler).serve_forever()\n",
+        encoding="utf-8",
+    )
+
+    ws_resp = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Health Check WS",
+            "root_path": str(tmp_path),
+            "nodes": [
+                {
+                    "id": "health-node",
+                    "name": "Health API",
+                    "kind": "fastapi",
+                    "command": f'python -u "{server_script}"',
+                    "cwd": str(tmp_path),
+                    "port": port,
+                    "health_url": "/health",
+                }
+            ],
+        },
+    )
+    assert ws_resp.status_code == 201
+
+    try:
+        # Before start: health_status is "none"
+        initial = client.get("/api/nodes/health-node/status").json()
+        assert initial["health_url"] == "/health"
+        assert initial["health_status"] == "none"
+
+        # Immediately after start (503 / binding): enters "starting"
+        started = client.post("/api/nodes/health-node/start").json()
+        assert started["running"] is True
+        assert started["health_status"] == "starting"
+        assert started["state"] == "starting"
+
+        # Flip server to 200 OK and wait for transition to "healthy"
+        ready_flag.write_text("ok", encoding="utf-8")
+        deadline = time.monotonic() + 5.0
+        st = started
+        while time.monotonic() < deadline:
+            st = client.get("/api/nodes/health-node/status").json()
+            if st["health_status"] == "healthy":
+                break
+            time.sleep(0.15)
+        assert st["health_status"] == "healthy"
+        assert st["state"] == "running"
+
+        # Remove flag -> once previously healthy, failing probe becomes "unhealthy"
+        ready_flag.unlink()
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            st = client.get("/api/nodes/health-node/status").json()
+            if st["health_status"] == "unhealthy":
+                break
+            time.sleep(0.2)
+        assert st["health_status"] == "unhealthy"
+    finally:
+        stopped = client.post("/api/nodes/health-node/stop").json()
+        assert stopped["running"] is False
+        assert stopped["health_status"] == "none"
+
+
+def test_auto_restart_on_crash_and_clean_manual_stop(client: TestClient, tmp_path: Path):
+    runs_file = tmp_path / "runs.txt"
+    crash_script = tmp_path / "crash_once.py"
+    crash_script.write_text(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"RUNS = Path(r'{runs_file}')\n"
+        "count = int(RUNS.read_text(encoding='utf-8').strip()) + 1 if RUNS.exists() else 1\n"
+        "RUNS.write_text(str(count), encoding='utf-8')\n"
+        "print(f'STATIK_RUN_{count}', flush=True)\n"
+        "if count == 1:\n"
+        "    print('Simulated crash on first boot', file=sys.stderr, flush=True)\n"
+        "    sys.exit(1)\n"
+        "while True:\n"
+        "    time.sleep(0.2)\n",
+        encoding="utf-8",
+    )
+
+    ws_resp = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Auto Restart WS",
+            "root_path": str(tmp_path),
+            "nodes": [
+                {
+                    "id": "restart-node",
+                    "name": "Flaky Worker",
+                    "kind": "worker",
+                    "command": f'python -u "{crash_script}"',
+                    "cwd": str(tmp_path),
+                    "auto_restart": True,
+                }
+            ],
+        },
+    )
+    assert ws_resp.status_code == 201
+
+    try:
+        start_resp = client.post("/api/nodes/restart-node/start")
+        assert start_resp.status_code == 200
+        first_pid = start_resp.json()["pid"]
+
+        # Wait for crash + automatic restart (1s backoff + spawn)
+        deadline = time.monotonic() + 6.0
+        st = start_resp.json()
+        while time.monotonic() < deadline:
+            st = client.get("/api/nodes/restart-node/status").json()
+            if st["running"] and st["restart_count"] >= 1:
+                break
+            time.sleep(0.15)
+
+        assert st["running"] is True
+        assert st["auto_restart"] is True
+        assert st["restart_count"] >= 1
+        restarted_pid = st["pid"]
+        assert restarted_pid is not None
+        assert restarted_pid != first_pid
+
+        # Verify system log recorded auto-restart
+        logs_resp = client.get("/api/nodes/restart-node/logs?tail=50&follow=false")
+        assert logs_resp.status_code == 200
+        events = _parse_sse_events(logs_resp.text)
+        assert any("[Statik] Auto-restarting" in e["line"] for e in events)
+
+        # Manual stop halts cleanly and must NOT trigger another restart
+        runs_before_stop = int(runs_file.read_text(encoding="utf-8").strip())
+        restarts_before_stop = st["restart_count"]
+        stop_resp = client.post("/api/nodes/restart-node/stop")
+        assert stop_resp.status_code == 200
+        assert stop_resp.json()["running"] is False
+        assert stop_resp.json()["state"] == "stopped"
+
+        # Wait past the 1.0s auto-restart backoff window to confirm it stays stopped
+        time.sleep(1.5)
+        after_stop = client.get("/api/nodes/restart-node/status").json()
+        assert after_stop["running"] is False
+        assert after_stop["state"] == "stopped"
+        assert after_stop["restart_count"] == restarts_before_stop
+        assert int(runs_file.read_text(encoding="utf-8").strip()) == runs_before_stop
+        assert not psutil.pid_exists(restarted_pid)
+    finally:
+        client.post("/api/nodes/restart-node/stop")
+
+
+def test_statik_cli_launcher_help():
+    proc = subprocess.run(
+        [sys.executable, "statik.py", "--help"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+    assert "Statik" in proc.stdout
+    for flag in ("--host", "--port", "--reload", "--no-browser"):
+        assert flag in proc.stdout
+
+
+def test_put_workspace_rename_update_and_not_found(client: TestClient, tmp_path: Path):
+    create_resp = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Original Stack",
+            "description": "Initial description",
+            "root_path": str(tmp_path),
+            "nodes": [
+                {
+                    "id": "ws-upd-node",
+                    "name": "Worker",
+                    "kind": "python",
+                    "command": "python -c \"print('ok')\"",
+                }
+            ],
+        },
+    )
+    assert create_resp.status_code == 201
+    ws = create_resp.json()
+    ws_id = ws["id"]
+
+    # Rename workspace only (trims surrounding whitespace, preserves description/root_path/nodes)
+    rename_resp = client.put(
+        f"/api/workspaces/{ws_id}",
+        json={"name": "  Renamed Stack  "},
+    )
+    assert rename_resp.status_code == 200
+    renamed = rename_resp.json()
+    assert renamed["name"] == "Renamed Stack"
+    assert renamed["description"] == "Initial description"
+    assert renamed["root_path"] == str(tmp_path)
+    assert len(renamed["nodes"]) == 1
+
+    # Partial update of description and root_path preserves renamed name
+    new_root = tmp_path / "subdir"
+    new_root.mkdir()
+    upd_resp = client.put(
+        f"/api/workspaces/{ws_id}",
+        json={"description": "Updated description", "root_path": str(new_root)},
+    )
+    assert upd_resp.status_code == 200
+    updated = upd_resp.json()
+    assert updated["name"] == "Renamed Stack"
+    assert updated["description"] == "Updated description"
+    assert updated["root_path"] == str(new_root)
+
+    # Confirm persistence via GET
+    fetched = client.get(f"/api/workspaces/{ws_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["name"] == "Renamed Stack"
+    assert fetched.json()["description"] == "Updated description"
+    assert fetched.json()["root_path"] == str(new_root)
+
+    # Reject whitespace-only name
+    blank_resp = client.put(f"/api/workspaces/{ws_id}", json={"name": "   "})
+    assert blank_resp.status_code == 400
+    assert blank_resp.json()["code"] == "INVALID_WORKSPACE"
+
+    # Reject empty string name
+    empty_resp = client.put(f"/api/workspaces/{ws_id}", json={"name": ""})
+    assert empty_resp.status_code == 422
+
+    # Missing workspace returns 404
+    missing_resp = client.put(
+        "/api/workspaces/nonexistent-workspace-id",
+        json={"name": "Ghost Workspace"},
+    )
+    assert missing_resp.status_code == 404

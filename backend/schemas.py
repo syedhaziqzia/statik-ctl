@@ -19,7 +19,26 @@ class NodeCreate(BaseModel):
     x: float = 0.0
     y: float = 0.0
     auto_start: bool = True
+    health_url: Optional[str] = Field(default=None, max_length=500)
+    auto_restart: bool = False
     meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class NodeUpdate(BaseModel):
+    """Partial update payload for editing an existing Statik node."""
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    kind: Optional[str] = Field(default=None, max_length=40)
+    command: Optional[str] = None
+    cwd: Optional[str] = None
+    port: Optional[int] = Field(default=None, ge=1, le=65535)
+    env: Optional[dict[str, str]] = None
+    x: Optional[float] = None
+    y: Optional[float] = None
+    auto_start: Optional[bool] = None
+    health_url: Optional[str] = Field(default=None, max_length=500)
+    auto_restart: Optional[bool] = None
+    meta: Optional[dict[str, Any]] = None
 
 
 class NodeOut(BaseModel):
@@ -36,6 +55,8 @@ class NodeOut(BaseModel):
     x: float = 0.0
     y: float = 0.0
     auto_start: bool = True
+    health_url: Optional[str] = None
+    auto_restart: bool = False
     meta: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     updated_at: str
@@ -73,6 +94,14 @@ class WorkspaceCreate(BaseModel):
     meta: dict[str, Any] = Field(default_factory=dict)
     nodes: list[NodeCreate] = Field(default_factory=list)
     edges: list[EdgeCreate] = Field(default_factory=list)
+
+
+class WorkspaceUpdate(BaseModel):
+    """Partial update payload for editing an existing Statik workspace."""
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=500)
+    root_path: Optional[str] = None
 
 
 class WorkspaceOut(BaseModel):
@@ -172,6 +201,10 @@ class NodeStatusOut(BaseModel):
     cwd: Optional[str] = None
     last_error: Optional[str] = None
     already_running: bool = False
+    health_url: Optional[str] = None
+    health_status: Literal["none", "starting", "healthy", "unhealthy"] = "none"
+    auto_restart: bool = False
+    restart_count: int = 0
 
 
 class NodeActionOutcome(BaseModel):
