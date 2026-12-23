@@ -121,18 +121,23 @@ Press `?` anywhere in Statik to open the in-app shortcut overlay.
 
 ## 🧩 Architecture
 
-```mermaid
-flowchart TD
-    UI["Statik UI - frontend"]
-    API["FastAPI Server - backend/main.py"]
-    DB["SQLite Store - backend/db.py"]
-    DET["Folder Scanner - backend/detector.py"]
-    PM["Process Manager - backend/process_manager.py"]
-
-    UI -->|REST and SSE| API
-    API --> DB
-    API --> DET
-    API --> PM
+```text
+         +------------------------------+
+         |     Statik UI (frontend/)    |
+         |   HTML · CSS · JS · SVG · SSE|
+         +--------------+---------------+
+                        | REST + SSE
+                        v
+         +------------------------------+
+         |  FastAPI (backend/main.py)   |
+         +-------+------+-------+-------+
+                 |      |       |
+       +---------+      |       +---------+
+       v                v                 v
++------------+   +------------+   +--------------+
+|  SQLite    |   |  Scanner   |   | Process Mgr  |
+|  db.py     |   | detector.py|   |  psutil/SSE  |
++------------+   +------------+   +--------------+
 ```
 
 ---
