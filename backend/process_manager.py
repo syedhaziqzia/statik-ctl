@@ -267,6 +267,9 @@ def _is_windows_store_alias(path_str: str) -> bool:
     return "\\microsoft\\windowsapps\\" in normalized
 
 
+_CMD_UNSAFE_CHARS = set("&|<>^\r\n\x00")
+
+
 def resolve_command_for_windows(command: str) -> tuple[str, str]:
     """Validate executable existence and build a Windows-safe command string.
 
@@ -306,6 +309,14 @@ def resolve_command_for_windows(command: str) -> tuple[str, str]:
 
     quoted_exe = f'"{resolved}"' if " " in resolved else resolved
     if os.name == "nt" and resolved.lower().endswith((".cmd", ".bat")):
+        if any(ch in _CMD_UNSAFE_CHARS for ch in rest) or any(
+            ch in _CMD_UNSAFE_CHARS for ch in resolved
+        ):
+            raise ProcessManagerError(
+                "Unsafe shell metacharacters are not allowed in .bat/.cmd commands.",
+                code="UNSAFE_COMMAND",
+                status_code=400,
+            )
         inner = f"{quoted_exe} {rest}".strip()
         cmd_exe = shutil.which("cmd.exe") or "cmd.exe"
         return f'"{cmd_exe}" /c {inner}', resolved
@@ -366,11 +377,14 @@ def probe_port(port: int) -> PortProbeResult:
         pass
 
     # Fallback active socket check (works even when psutil lacks privileges)
-    for host in ("127.0.0.1",):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.15)
-            if sock.connect_ex((host, port)) == 0:
-                return PortProbeResult(in_use=True, owner_pid=owner_pid, owner_name=owner_name)
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.15)
+                if sock.connect_ex((host, port)) == 0:
+                    return PortProbeResult(in_use=True, owner_pid=owner_pid, owner_name=owner_name)
+        except OSError:
+            pass
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -443,6 +457,12 @@ class ProcessManager:
                 buf = NodeLogBuffer(maxlen=self._log_buffer_size)
                 self._logs[node_id] = buf
             return buf
+
+    def remove_node(self, node_id: str) -> None:
+        """Release runtime tracking state and buffered logs for a deleted node."""
+        with self._lock:
+            self._processes.pop(node_id, None)
+            self._logs.pop(node_id, None)
 
     def _is_alive(self, managed: ManagedProcess) -> bool:
         if managed.popen is not None:
@@ -786,8 +806,11 @@ class ProcessManager:
                 popen.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
                 pass
+            for t in managed.threads:
+                if t.is_alive() and t.name.startswith(("statik-stdout-", "statik-stderr-")):
+                    t.join(timeout=1.0)
             for pipe in (popen.stdout, popen.stderr):
-                if pipe is not None:
+                if pipe is not None and not pipe.closed:
                     try:
                         pipe.close()
                     except OSError:
@@ -882,7 +905,8 @@ class ProcessManager:
         if alive and pid is not None:
             try:
                 proc = ps_proc if ps_proc is not None else psutil.Process(pid)
-                cpu_val = float(proc.cpu_percent(interval=None))
+                with self._lock:
+                    cpu_val = float(proc.cpu_percent(interval=None))
                 rss_bytes = int(proc.memory_info().rss)
                 for child in proc.children(recursive=True):
                     try:

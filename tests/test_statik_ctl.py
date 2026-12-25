@@ -41,7 +41,7 @@ def client(tmp_path: Path):
     """Provide an isolated Statik TestClient backed by a temp SQLite database."""
     db_file = tmp_path / "statik_test.db"
     application = create_app(db_path=db_file, frontend_dir=tmp_path / "no_frontend")
-    with TestClient(application) as test_client:
+    with TestClient(application, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -514,7 +514,7 @@ def test_optional_frontend_static_mount(tmp_path: Path):
     (fe_dir / "index.html").write_text("<!doctype html><title>Statik UI</title>", encoding="utf-8")
 
     application = create_app(db_path=tmp_path / "fe.db", frontend_dir=fe_dir)
-    with TestClient(application) as c:
+    with TestClient(application, base_url="http://127.0.0.1") as c:
         root_resp = c.get("/")
         assert root_resp.status_code == 200
         assert "Statik UI" in root_resp.text
@@ -1078,3 +1078,171 @@ def test_put_workspace_rename_update_and_not_found(client: TestClient, tmp_path:
         json={"name": "Ghost Workspace"},
     )
     assert missing_resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# 5. Security Hardening & Bug-Fix Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_security_host_and_origin_enforcement(client: TestClient):
+    # Disallowed Host header (DNS rebinding protection)
+    bad_host = client.get("/api/health", headers={"Host": "evil.example.com"})
+    assert bad_host.status_code == 403
+    assert bad_host.json()["code"] == "INVALID_HOST"
+
+    # Cross-origin mutating request from another localhost port (CSRF protection)
+    bad_origin_port = client.post(
+        "/api/workspaces",
+        json={"name": "Blocked WS"},
+        headers={"Origin": "http://127.0.0.1:9999"},
+    )
+    assert bad_origin_port.status_code == 403
+    assert bad_origin_port.json()["code"] == "CSRF_BLOCKED"
+
+    # Cross-origin mutating request from external domain
+    bad_origin_ext = client.post(
+        "/api/workspaces",
+        json={"name": "Blocked WS"},
+        headers={"Origin": "https://attacker.example"},
+    )
+    assert bad_origin_ext.status_code == 403
+    assert bad_origin_ext.json()["code"] == "CSRF_BLOCKED"
+
+    # Same-origin mutating request succeeds
+    ok = client.post(
+        "/api/workspaces",
+        json={"name": "Allowed WS"},
+        headers={"Origin": "http://127.0.0.1"},
+    )
+    assert ok.status_code == 201
+
+
+def test_detector_strips_git_credentials_blocks_external_gitdir_and_unsafe_scripts(tmp_path: Path):
+    from backend.detector import _allocate_port, _strip_url_credentials
+
+    # 1. Credential stripping in git remote URL
+    assert (
+        _strip_url_credentials("https://user:ghp_secret123@github.com/org/repo.git")
+        == "https://github.com/org/repo.git"
+    )
+    assert (
+        _strip_url_credentials("https://ghp_onlytoken@github.com/org/repo.git")
+        == "https://github.com/org/repo.git"
+    )
+
+    repo = tmp_path / "cred-repo"
+    repo.mkdir()
+    git_dir = repo / ".git"
+    git_dir.mkdir()
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (git_dir / "config").write_text(
+        '[remote "origin"]\n\turl = https://alice:super_secret_pat@github.com/alice/app.git\n',
+        encoding="utf-8",
+    )
+    # Unsafe script name containing shell metacharacter '&'
+    (repo / "bad&script.bat").write_text("@echo off\n", encoding="utf-8")
+    (repo / "safe.py").write_text("print('ok')\n", encoding="utf-8")
+
+    result = scan_workspace_path(str(repo))
+    assert result.detected.git.remote == "https://github.com/alice/app.git"
+    assert "super_secret_pat" not in json.dumps(result.model_dump())
+    script_names = {n.name for n in result.nodes if n.kind == "script"}
+    assert "safe.py" in script_names
+    assert "bad&script.bat" not in script_names
+
+    # 2. External gitdir: target is not read
+    outside = tmp_path / "outside-git"
+    outside.mkdir()
+    (outside / "HEAD").write_text("ref: refs/heads/leaked\n", encoding="utf-8")
+    (outside / "config").write_text(
+        '[remote "origin"]\n\turl = https://github.com/outside/secret.git\n',
+        encoding="utf-8",
+    )
+    ext_repo = tmp_path / "ext-repo"
+    ext_repo.mkdir()
+    (ext_repo / ".git").write_text(f"gitdir: {outside}\n", encoding="utf-8")
+
+    ext_result = scan_workspace_path(str(ext_repo))
+    assert ext_result.detected.git.present is True
+    assert ext_result.detected.git.branch is None
+    assert ext_result.detected.git.remote is None
+
+    # 3. Port allocation stays within valid TCP port range
+    used = {65535}
+    allocated = _allocate_port(65535, used)
+    assert 1 <= allocated <= 65535
+
+
+def test_rescan_same_folder_and_edge_validation(client: TestClient, tmp_path: Path):
+    project = tmp_path / "dup-scan-app"
+    project.mkdir()
+    (project / "index.html").write_text("<h1>Hi</h1>", encoding="utf-8")
+
+    first = client.post(
+        "/api/workspaces/scan", json={"path": str(project), "create_workspace": True}
+    )
+    assert first.status_code == 200
+    second = client.post(
+        "/api/workspaces/scan", json={"path": str(project), "create_workspace": True}
+    )
+    assert second.status_code == 200
+    assert first.json()["workspace"]["nodes"][0]["id"] != second.json()["workspace"]["nodes"][0]["id"]
+
+    # Cross-workspace edge in create_workspace is rejected
+    existing_node_id = first.json()["workspace"]["nodes"][0]["id"]
+    bad_ws = client.post(
+        "/api/workspaces",
+        json={
+            "name": "Cross Edge WS",
+            "nodes": [{"id": "local-node-1", "name": "Local Node", "command": "python -V"}],
+            "edges": [
+                {"source_node_id": "local-node-1", "target_node_id": existing_node_id}
+            ],
+        },
+    )
+    assert bad_ws.status_code == 400
+    assert bad_ws.json()["code"] == "INVALID_EDGE"
+
+    # Self-loop edge in update_layout is rejected
+    ws_id = first.json()["workspace"]["id"]
+    self_loop = client.put(
+        f"/api/workspaces/{ws_id}/layout",
+        json={
+            "nodes": [],
+            "edges": [
+                {"source_node_id": existing_node_id, "target_node_id": existing_node_id}
+            ],
+        },
+    )
+    assert self_loop.status_code == 400
+    assert self_loop.json()["code"] == "SELF_LOOP_EDGE"
+
+
+def test_process_manager_cmd_metachar_block_and_cleanup_on_delete(
+    client: TestClient, tmp_path: Path
+):
+    from backend.process_manager import ProcessManagerError, resolve_command_for_windows
+
+    if sys.platform.startswith("win"):
+        bat_file = tmp_path / "helper.bat"
+        bat_file.write_text("@echo ok\n", encoding="utf-8")
+        with pytest.raises(ProcessManagerError) as exc_info:
+            resolve_command_for_windows(f'"{bat_file}" arg1 & echo injected')
+        assert exc_info.value.code == "UNSAFE_COMMAND"
+
+    ws = client.post("/api/workspaces", json={"name": "Cleanup WS"}).json()
+    node = client.post(
+        f"/api/workspaces/{ws['id']}/nodes",
+        json={"name": "Temp Node", "command": "python -c \"print('hi')\""},
+    ).json()
+    node_id = node["id"]
+
+    pm = client.app.state.pm
+    pm.get_log_buffer(node_id).append("stdout", "sample line")
+    assert node_id in pm._logs
+
+    del_resp = client.delete(f"/api/nodes/{node_id}")
+    assert del_resp.status_code == 200
+    assert node_id not in pm._logs
+    assert node_id not in pm._processes

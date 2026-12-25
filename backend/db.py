@@ -403,11 +403,13 @@ class Database:
                     status_code=409,
                 ) from exc
 
+            created_node_ids: set[str] = set()
             for node in payload.nodes:
                 requested_id = node.id
                 final_id = requested_id or _new_id("node")
                 if requested_id:
                     node_id_map[requested_id] = final_id
+                created_node_ids.add(final_id)
                 cwd = node.cwd.strip() or payload.root_path.strip()
                 try:
                     conn.execute(
@@ -448,6 +450,18 @@ class Database:
                 edge_id = edge.id or _new_id("edge")
                 src = node_id_map.get(edge.source_node_id, edge.source_node_id)
                 dst = node_id_map.get(edge.target_node_id, edge.target_node_id)
+                if src == dst:
+                    raise DatabaseError(
+                        "Self-loop edges are not allowed.",
+                        code="SELF_LOOP_EDGE",
+                        status_code=400,
+                    )
+                if src not in created_node_ids or dst not in created_node_ids:
+                    raise DatabaseError(
+                        f"Invalid edge '{src}' -> '{dst}': referenced node does not belong to workspace '{ws_id}'.",
+                        code="INVALID_EDGE",
+                        status_code=400,
+                    )
                 try:
                     conn.execute(
                         """
@@ -458,9 +472,9 @@ class Database:
                     )
                 except sqlite3.IntegrityError as exc:
                     raise DatabaseError(
-                        f"Invalid edge '{src}' -> '{dst}': referenced node does not exist.",
-                        code="INVALID_EDGE",
-                        status_code=400,
+                        f"Edge with id '{edge_id}' already exists.",
+                        code="EDGE_EXISTS",
+                        status_code=409,
                     ) from exc
 
             row = conn.execute("SELECT * FROM workspaces WHERE id = ?", (ws_id,)).fetchone()
@@ -831,6 +845,12 @@ class Database:
             if layout.edges is not None:
                 conn.execute("DELETE FROM edges WHERE workspace_id = ?", (workspace_id,))
                 for edge in layout.edges:
+                    if edge.source_node_id == edge.target_node_id:
+                        raise DatabaseError(
+                            "Self-loop edges are not allowed.",
+                            code="SELF_LOOP_EDGE",
+                            status_code=400,
+                        )
                     if edge.source_node_id not in existing_nodes or edge.target_node_id not in existing_nodes:
                         raise DatabaseError(
                             f"Edge '{edge.source_node_id}' -> '{edge.target_node_id}' references a node outside workspace '{workspace_id}'.",
@@ -838,20 +858,27 @@ class Database:
                             status_code=400,
                         )
                     edge_id = edge.id or _new_id("edge")
-                    conn.execute(
-                        """
-                        INSERT INTO edges (id, workspace_id, source_node_id, target_node_id, label, kind)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            edge_id,
-                            workspace_id,
-                            edge.source_node_id,
-                            edge.target_node_id,
-                            edge.label,
-                            edge.kind,
-                        ),
-                    )
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO edges (id, workspace_id, source_node_id, target_node_id, label, kind)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                edge_id,
+                                workspace_id,
+                                edge.source_node_id,
+                                edge.target_node_id,
+                                edge.label,
+                                edge.kind,
+                            ),
+                        )
+                    except sqlite3.IntegrityError as exc:
+                        raise DatabaseError(
+                            f"Edge with id '{edge_id}' already exists.",
+                            code="EDGE_EXISTS",
+                            status_code=409,
+                        ) from exc
 
             conn.execute(
                 "UPDATE workspaces SET updated_at = ? WHERE id = ?", (now, workspace_id)

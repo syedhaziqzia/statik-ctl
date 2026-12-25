@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import urllib.parse
+import uuid
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,6 +40,66 @@ from backend.schemas import (
 )
 
 DEFAULT_FRONTEND_DIR = REPO_ROOT / "frontend"
+logger = logging.getLogger("statik")
+_DEFAULT_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+
+
+def _parse_host_header(raw_host: str) -> str:
+    """Extract normalized hostname (without port or IPv6 brackets) from a Host header."""
+    host = raw_host.strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        end = host.find("]")
+        return host[1:end] if end != -1 else host
+    if host.count(":") == 1:
+        return host.split(":", 1)[0]
+    return host
+
+
+def _allowed_hosts_from_env() -> set[str]:
+    env_val = os.environ.get("STATIK_ALLOWED_HOSTS", "").strip()
+    hosts = set(_DEFAULT_ALLOWED_HOSTS)
+    if env_val:
+        for item in env_val.split(","):
+            cleaned = _parse_host_header(item)
+            if cleaned:
+                hosts.add(cleaned)
+    return hosts
+
+
+def _remap_scanned_ids(
+    nodes: list[NodeCreate],
+    edges: list[EdgeCreate],
+    db: Database,
+) -> tuple[list[NodeCreate], list[EdgeCreate]]:
+    """Remap scanned node/edge IDs when collisions exist so re-scanning a folder succeeds."""
+    id_map: dict[str, str] = {}
+    remapped_nodes: list[NodeCreate] = []
+    for node in nodes:
+        if node.id and db.get_node(node.id) is not None:
+            new_id = f"{node.id}-{uuid.uuid4().hex[:6]}"
+            id_map[node.id] = new_id
+            remapped_nodes.append(node.model_copy(update={"id": new_id}))
+        else:
+            remapped_nodes.append(node)
+
+    remapped_edges: list[EdgeCreate] = []
+    for edge in edges:
+        src = id_map.get(edge.source_node_id, edge.source_node_id)
+        dst = id_map.get(edge.target_node_id, edge.target_node_id)
+        edge_id = (
+            f"edge-{src}-{dst}-{uuid.uuid4().hex[:6]}"
+            if (edge.id and (src != edge.source_node_id or dst != edge.target_node_id))
+            else edge.id
+        )
+        remapped_edges.append(
+            edge.model_copy(
+                update={"id": edge_id, "source_node_id": src, "target_node_id": dst}
+            )
+        )
+    return remapped_nodes, remapped_edges
 
 
 def _order_nodes_for_boot(
@@ -83,6 +147,7 @@ def create_app(
     db_path: str | Path | None = None,
     frontend_dir: str | Path | None = None,
     seed_demo: bool = True,
+    allowed_hosts: set[str] | None = None,
 ) -> FastAPI:
     """Create and configure a Statik FastAPI application instance."""
     database = Database(db_path=db_path)
@@ -102,26 +167,61 @@ def create_app(
     )
     application.state.db = database
     application.state.pm = process_manager
+    permitted_hosts = (
+        {_parse_host_header(h) for h in allowed_hosts if _parse_host_header(h)}
+        if allowed_hosts is not None
+        else _allowed_hosts_from_env()
+    )
 
-    # Localhost-only CORS for local dev servers and Pass 2 vanilla frontend
+    @application.middleware("http")
+    async def enforce_local_host_and_origin(request: Request, call_next):
+        raw_host = request.headers.get("host", "")
+        host = _parse_host_header(raw_host)
+        if host and host not in permitted_hosts:
+            return JSONResponse(
+                status_code=403,
+                content=ErrorResponse(
+                    error=f"Disallowed Host header: '{raw_host}'.",
+                    code="INVALID_HOST",
+                ).model_dump(),
+            )
+
+        if request.method in _MUTATING_METHODS:
+            origin = request.headers.get("origin")
+            if origin:
+                parsed = urllib.parse.urlparse(origin)
+                origin_host = (parsed.hostname or "").lower()
+                if origin_host not in permitted_hosts:
+                    return JSONResponse(
+                        status_code=403,
+                        content=ErrorResponse(
+                            error="Cross-origin state-changing request blocked.",
+                            code="CSRF_BLOCKED",
+                        ).model_dump(),
+                    )
+                if raw_host and parsed.netloc.lower() != raw_host.lower():
+                    return JSONResponse(
+                        status_code=403,
+                        content=ErrorResponse(
+                            error="Cross-origin state-changing request blocked.",
+                            code="CSRF_BLOCKED",
+                        ).model_dump(),
+                    )
+
+        return await call_next(request)
+
+    # Strict loopback CORS (frontend is served same-origin; no arbitrary-port regex or credentials)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[
-            "http://localhost",
             "http://127.0.0.1",
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:8000",
+            "http://localhost",
             "http://127.0.0.1:8000",
-            "http://localhost:8080",
-            "http://127.0.0.1:8080",
+            "http://localhost:8000",
         ],
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$",
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type"],
     )
 
     # ---- Graceful JSON exception handlers ----
@@ -179,12 +279,12 @@ def create_app(
 
     @application.exception_handler(Exception)
     async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled exception in Statik: %s", exc)
         return JSONResponse(
             status_code=500,
             content=ErrorResponse(
                 error="An unexpected internal error occurred in Statik.",
                 code="INTERNAL_ERROR",
-                detail=str(exc),
             ).model_dump(),
         )
 
@@ -231,6 +331,7 @@ def create_app(
             )
         for node in ws["nodes"]:
             request.app.state.pm.stop_node(node)
+            request.app.state.pm.remove_node(node["id"])
         request.app.state.db.delete_workspace(workspace_id)
         return {"deleted": True, "workspace_id": workspace_id}
 
@@ -240,14 +341,17 @@ def create_app(
     ) -> WorkspaceScanResponse:
         result = scan_workspace_path(payload.path, name_override=payload.name)
         if payload.create_workspace:
+            nodes, edges = _remap_scanned_ids(
+                result.nodes, result.edges, request.app.state.db
+            )
             created = request.app.state.db.create_workspace(
                 WorkspaceCreate(
                     name=result.suggested_name,
                     root_path=result.root_path,
                     description=f"Scanned by Statik ({', '.join(result.detected.stacks) or 'custom'}).",
                     meta=result.detected.model_dump(),
-                    nodes=result.nodes,
-                    edges=result.edges,
+                    nodes=nodes,
+                    edges=edges,
                 )
             )
             result.workspace = WorkspaceOut(**created)
@@ -288,6 +392,7 @@ def create_app(
         if not node:
             raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found.")
         request.app.state.pm.stop_node(node)
+        request.app.state.pm.remove_node(node_id)
         request.app.state.db.delete_node(node_id)
         return {"deleted": True, "node_id": node_id}
 

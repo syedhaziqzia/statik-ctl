@@ -164,6 +164,12 @@ def main(argv: list[str] | None = None) -> int:
         sys.path.insert(0, str(REPO_ROOT))
 
     public_host = _display_host(args.host)
+    if args.host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        _safe_print(
+            f"Statik warning: binding to non-loopback host '{args.host}'. "
+            "Statik has no built-in authentication and should not be exposed to untrusted networks.",
+            file=sys.stderr,
+        )
     url = f"http://{public_host}:{args.port}"
     _safe_print(f"Statik \u2014 {url}")
 

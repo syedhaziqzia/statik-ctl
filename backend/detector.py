@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.parse
 from pathlib import Path
 from typing import Optional
 
@@ -56,6 +57,21 @@ ENV_FILENAMES = (
 SCRIPT_EXTENSIONS = {".ps1", ".bat", ".cmd", ".sh", ".py"}
 IGNORED_PY_SCRIPTS = {"__init__.py", "conftest.py", "setup.py"}
 INVALID_WIN_PATH_CHARS = set('<>"|?*')
+UNSAFE_SCRIPT_NAME_CHARS = set('"\'&|;`$<>^\r\n\x00')
+
+
+def _strip_url_credentials(url: str) -> str:
+    """Remove embedded userinfo (e.g. user:token@) from HTTP(S) git remote URLs."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme in ("http", "https") and (parsed.username or parsed.password):
+        host = parsed.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        netloc = f"{host}:{parsed.port}" if parsed.port else host
+        return urllib.parse.urlunsplit(
+            (parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment)
+        )
+    return url
 
 
 class DetectorError(Exception):
@@ -138,7 +154,16 @@ def _detect_git(root: Path) -> DetectedGitInfo:
         if content.lower().startswith("gitdir:"):
             target = content.split(":", 1)[1].strip()
             candidate = Path(target)
-            git_dir = candidate if candidate.is_absolute() else (root / candidate).resolve()
+            resolved_git_dir = (
+                candidate.resolve()
+                if candidate.is_absolute()
+                else (root / candidate).resolve()
+            )
+            try:
+                resolved_git_dir.relative_to(root.resolve())
+                git_dir = resolved_git_dir
+            except ValueError:
+                return DetectedGitInfo(present=True, branch=None, remote=None)
 
     branch: Optional[str] = None
     head_file = git_dir / "HEAD"
@@ -160,7 +185,7 @@ def _detect_git(root: Path) -> DetectedGitInfo:
             flags=re.IGNORECASE | re.DOTALL,
         )
         if m:
-            remote = m.group(1).splitlines()[0].strip()
+            remote = _strip_url_credentials(m.group(1).splitlines()[0].strip())
 
     return DetectedGitInfo(present=True, branch=branch, remote=remote)
 
@@ -209,11 +234,17 @@ def _detect_package_manager(directory: Path, root: Path) -> str:
 
 
 def _allocate_port(preferred: int, used_ports: set[int]) -> int:
-    port = preferred
-    while port in used_ports:
-        port += 1
-    used_ports.add(port)
-    return port
+    port = max(1, min(65535, preferred))
+    for _ in range(65535):
+        if port not in used_ports:
+            used_ports.add(port)
+            return port
+        port = 1024 if port >= 65535 else port + 1
+    raise DetectorError(
+        "No available TCP ports left to allocate.",
+        code="NO_FREE_PORT",
+        status_code=400,
+    )
 
 
 def _slugify(value: str) -> str:
@@ -532,6 +563,8 @@ def scan_workspace_path(
                 continue
             ext = entry.suffix.lower()
             if ext not in SCRIPT_EXTENSIONS:
+                continue
+            if any(ch in UNSAFE_SCRIPT_NAME_CHARS for ch in entry.name):
                 continue
             if ext == ".py" and (
                 entry in claimed_py_files or entry.name in IGNORED_PY_SCRIPTS

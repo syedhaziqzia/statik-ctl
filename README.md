@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-15%20passing-brightgreen" alt="Tests: 15 passing" />
+  <img src="https://img.shields.io/badge/Tests-19%20passing-brightgreen" alt="Tests: 19 passing" />
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python" /></a>
   <img src="https://img.shields.io/badge/SQLite-Local--First-0ea5e9?logo=sqlite&logoColor=white" alt="SQLite" />
@@ -163,7 +163,7 @@ statik-ctl/
 │   ├── statik-inspector.png # Right-side Node Inspector preview
 │   └── statik-scanned.png   # Local Folder Scanner preview
 ├── tests/
-│   └── test_statik_ctl.py   # Automated test suite (15 passing tests)
+│   └── test_statik_ctl.py   # Automated test suite (19 passing tests)
 ├── statik.py                # Single-command Windows launcher with port check & browser open
 ├── requirements.txt         # Python dependencies
 ├── LICENSE                  # MIT License
@@ -207,9 +207,10 @@ Interactive Swagger docs are available at **[http://127.0.0.1:8000/docs](http://
 
 ## 🔒 Local-First &amp; Security
 
-- **Localhost-only by default:** Binds strictly to `127.0.0.1`, restricts CORS to loopback origins, and limits HTTP health checks to `localhost` / `127.0.0.1` / `[::1]` with no external redirects.
-- **Secrets stay untouched:** The folder scanner reads `.env` variable names only — secret values are never read, logged, or stored.
-- **Zero cloud or telemetry:** All state lives in a local SQLite database (`statik.db`, or a custom path via `STATIK_DB_PATH`) with no external CDNs, analytics, or outbound network calls.
+- **Localhost-only by default:** Binds strictly to `127.0.0.1` (and warns loudly if bound to a non-loopback host via `--host`). Enforces loopback `Host` header validation (DNS-rebinding protection), blocks cross-origin state-changing requests (CSRF protection), disables credentialed wildcard CORS, and limits HTTP health checks to `localhost` / `127.0.0.1` / `[::1]` with no external redirects.
+- **Safe command &amp; scan handling:** Rejects shell metacharacters in `.bat`/`.cmd` invocations, skips unsafe script filenames during folder scanning, and restricts `.git` `gitdir:` lookups to the scanned repository root.
+- **Secrets stay untouched:** The folder scanner reads `.env` variable names only — secret values are never read, logged, or stored. Embedded credentials (`user:token@`) are stripped from detected Git remote URLs before returning or storing metadata.
+- **No leaked internals or cloud telemetry:** Unexpected server errors are logged locally without exposing exception details to clients. All state lives in a local SQLite database (`statik.db`, or a custom path via `STATIK_DB_PATH`) with no external CDNs, analytics, or outbound network calls.
 
 ---
 
@@ -220,7 +221,7 @@ Verify workspace persistence, folder detection, dependency ordering, and process
 ```powershell
 python -m pytest -v
 ```
-*All 15 automated tests execute locally to confirm engine readiness.*
+*All 19 automated tests execute locally to confirm engine readiness.*
 
 ---
 
